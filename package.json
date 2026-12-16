@@ -15,7 +15,10 @@
     "dev:web": "npm run dev -w apps/web",
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
-    "test": "npm test --workspaces"
+    "test": "npm test --workspaces",
+    "db:up": "npm run db:up -w apps/server",
+    "db:migrate": "npm run db:migrate -w apps/server",
+    "db:reset": "npm run db:reset -w apps/server"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

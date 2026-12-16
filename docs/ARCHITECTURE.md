@@ -59,10 +59,12 @@ flowchart LR
 - Chat UI: Next.js (App Router), in `apps/web`. It holds no agent logic or API keys. A route handler forwards the chat request to the backend and streams the SSE response back, so the browser uses one origin.
 - One repository with npm workspaces. The UI imports the backend's event types, as types only.
 - LLM access: the `openai` SDK against any OpenAI-compatible Chat Completions API. API key, base URL and model come from environment variables, so the provider can be changed without code changes.
+- Docker Compose starts the database, applies migrations, then starts the backend and UI.
+- Migrations are plain SQL files, applied in name order by a small script that uses `pg`.
 
 **Proposed**
-- Docker Compose starts the database, backend and UI. A committed seed dump makes the demo work without running the ingest.
-- Two database users: tools get read-only access to airport data, and the backend can write only to `chat`. The ingest script uses its own credentials.
+- A committed seed dump makes the demo work without running the ingest.
+- Two database users (not built; everything uses one user for now): tools get read-only access to airport data, and the backend can write only to `chat`. The ingest script uses its own credentials.
 
 ## 4. Tools
 
@@ -121,25 +123,28 @@ Code makes this check, not the LLM.
 
 ## 5. Data model
 
-### Airport data
+The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source of truth for columns and checks, and [DATABASE_PLAN.md](DATABASE_PLAN.md) explains the choices.
+
+### Airport data (schema `aviation`)
 
 | Table | One row per | Main columns |
 |---|---|---|
-| `airport` | airport | `iata` (key), `faa_code`, `name`, `state`, `region`, `metro_area` |
-| `segment_month` | origin, destination, carrier, aircraft type, cabin type, service class, month | `seats`, `passengers`, `departures_scheduled`, `departures_performed`, `distance` |
-| `delay_month` | airport, month | `arrivals`, `arrivals_late_15`, delay causes |
-| `demand_year` | airport, fiscal year | `enplanements`, `operations`, `is_forecast` |
-| `capacity_constraint` | airport | binding limit (`terminal`, `runway` or `regulation`), note, source link, `reviewed_at` |
-| `airport_year_metrics` | airport, year (computed) | `passengers`, `load_factor`, `growth`, `late_share`, `long_haul_share`, `data_coverage` |
+| `ingest_run` | load of one source | `source`, `status`, `fetched_at`, `period_end` ("data through"), `row_count` |
+| `airport` | airport, including foreign destinations | `iata` (key), `faa_code`, `name`, `country_code`, `state`, `region`, `metro_area` |
+| `segment_month` | origin, destination, carrier, aircraft type, cabin type, service class, month | `seats`, `passengers`, `departures_scheduled`, `departures_performed`, `distance_miles` |
+| `delay_month` | airport, month | `arrivals`, `arrivals_late_15`, late arrivals by cause |
+| `demand_year` | airport, fiscal year (October to September) | `enplanements`, `operations`, `is_forecast` |
+| `capacity_constraint` | airport | `binding_limit` (`terminal`, `runway` or `regulation`), `note`, `source_url`, `reviewed_at` |
+| `airport_year_metrics` | US airport, calendar year (materialized view) | `passengers`, `load_factor`, `growth_3y`, `growth_5y`, `late_share`, `long_haul_share`, `traffic_months`, `delay_months` |
 
-- Every fact row keeps its source and period.
+- Every fact row has an `ingest_run_id`, which gives its source, fetch date and data-through date.
+- `region` is computed from `state`, using the 9 Census divisions plus "US Territories". It is null for foreign airports.
 - `capacity_constraint` is researched by hand. It qualifies the score and explains "why", but does not feed the formula.
 - Cabin type is the T-100 aircraft configuration code: 1 passenger, 2 cargo, 3 combined, 4 amphibious.
+- `airport_year_metrics` counts traffic at the origin, so `passengers` means departing passengers. It ignores months after the last successful T-100 `period_end`. Growth is annualized, and null unless both years are complete.
 
 **Proposed**
 - `airport.icao`, only if the OpenSky stretch goal is built, because OpenSky uses ICAO codes (`KSFO`, `PANC`).
-- `airport_year_metrics` as a materialized view, refreshed at the end of each ingest.
-- `ingest_run(source, period_end, fetched_at, row_count, status)`.
 
 ### Chat data (schema `chat`)
 
@@ -159,7 +164,7 @@ Code makes this check, not the LLM.
 | Load factor | sum of passengers / sum of seats; null when seats are 0 | Decided |
 | Late share | arrivals 15+ minutes late / arrivals | Decided |
 | Long-haul share | departures at or above the threshold / all departures | Threshold proposed: 3,000 miles |
-| Growth | passenger growth over 3 to 5 years | Window open |
+| Growth | annualized passenger growth; both 3 and 5 years are stored | Window for scoring open |
 
 For long-haul share, exclude cargo-only flights by default, say so, and report the figure including cargo for Anchorage.
 
@@ -222,7 +227,10 @@ Use APIs first and bulk files for the gaps.
 **Build now**
 - One `ingest` command that is safe to rerun. Upsert on the full row grain in section 5.
 - Reload the last 12 months each time to pick up revisions.
-- Recompute `airport_year_metrics` in the same transaction as the new data.
+- Sum T-100 rows that share the same key, because the raw file has extra dimensions.
+- Set the T-100 `period_end` to the last month that has both domestic and international data.
+- Commit the `running` row in `ingest_run` first. Then load the data, mark the run `succeeded` and refresh `airport_year_metrics` in one transaction.
+- After reloading a month, delete its rows that still have an older `ingest_run_id`. BTS withdrew them, and an upsert would leave them behind.
 - Return `data_through` in every answer.
 
 **Describe in the design document only**
@@ -230,13 +238,14 @@ Use APIs first and bulk files for the gaps.
 
 ## 9. Build order
 
-1. Verify the data sources, then ingest.
-2. Answer all four sample questions with plain SQL before writing agent code.
-3. Build metrics and scoring, with unit tests.
-4. Build the typed tools.
-5. Build the agent loop and chat persistence.
-6. Build the chat UI with SSE.
-7. Write the design document.
+1. Database and schema (done).
+2. Verify the data sources, then ingest.
+3. Answer all four sample questions with plain SQL before writing agent code.
+4. Build scoring, with unit tests.
+5. Build the typed tools.
+6. Build chat persistence (the agent loop is done).
+7. Finish the chat UI (the basic version with SSE is done).
+8. Write the design document.
 
 ### Acceptance checks
 
@@ -251,7 +260,7 @@ Use APIs first and bulk files for the gaps.
 
 1. Final score weights and the reason for each.
 2. Minimum passenger count for ranking.
-3. Growth window: 3 or 5 years.
+3. Growth window for scoring: 3 or 5 years. A 5-year window ending in 2025 starts in 2020, so COVID inflates it.
 4. Method for estimating unmet demand.
 5. How "congestion" combines late share, load factor and other inputs.
-6. Whether to adopt the items marked Proposed.
+6. Whether to adopt the items still marked Proposed.

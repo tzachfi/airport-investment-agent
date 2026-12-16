@@ -1,4 +1,40 @@
+# Fixed, so the volume name does not depend on the folder name (db:reset deletes it by name).
+name: airport-investment-agent
+
 services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      # Local development only. The port is not reachable from other machines.
+      POSTGRES_USER: airport
+      POSTGRES_PASSWORD: airport
+      POSTGRES_DB: airport
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: while initializing, the image runs a temporary server on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "airport", "-d", "airport"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    command: ["node", "apps/server/dist/db/migrate.js"]
+    environment:
+      DATABASE_URL: &database-url postgres://airport:airport@db:5432/airport
+    healthcheck:
+      disable: true # the image's check expects the HTTP server
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
   agent:
     build:
       context: .
@@ -7,8 +43,13 @@ services:
     environment:
       # Fixed inside the container; PORT from .env selects the host port.
       PORT: 3000
+      # Overrides the localhost URL from .env.
+      DATABASE_URL: *database-url
     ports:
       - "${PORT:-3000}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   web:
@@ -23,3 +64,6 @@ services:
       agent:
         condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  db-data:
