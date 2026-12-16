@@ -2,7 +2,7 @@
 
 A chat agent that helps investment analysts find US airports where renovation would be most profitable. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
-**Status:** only the infrastructure exists (agent loop, SSE server, tool registry, chat UI, empty database). No airport tools or data are connected yet, so it cannot answer airport questions.
+**Status:** only the infrastructure exists (agent loop, SSE server, tool registry, chat UI, database, ingest script). No airport tools are connected yet, so it cannot answer airport questions.
 
 ## Layout
 
@@ -25,12 +25,15 @@ npm run dev
 
 Then open http://localhost:3001.
 
-The app does not use the database yet. To create it (requires Docker):
+The app does not use the database yet. To create and fill it (requires Docker):
 
 ```bash
 npm run db:up
 npm run db:migrate
+npm run ingest
 ```
+
+`ingest` downloads public BTS and FAA files to `data/raw/`, about 600 MB the first time. After that it only loads what is new, so it can run as a cron job. It exits with a non-zero code if any file could not be checked, downloaded or loaded; the previous data is kept. It also compares passenger totals with the BTS open data API and logs a warning if they differ. To load files without using the network, put them in `data/raw/` and run `npm run ingest -- --offline`.
 
 These go in `.env` at the repository root:
 
@@ -56,6 +59,7 @@ To use another provider with an OpenAI-compatible API, set all three `OPENAI_*` 
 | `npm test`      | Run all tests (no API key or network used)      |
 | `npm run db:up` | Start PostgreSQL in Docker                      |
 | `npm run db:migrate` | Apply pending migrations                   |
+| `npm run ingest` | Download and load new airport data              |
 | `npm run db:reset` | Delete the local database and its data       |
 
 Add `-w apps/server` or `-w apps/web` to run `dev`, `build` or `test` for one app. After a build, `npm start -w <app>` runs it.

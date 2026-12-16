@@ -1,5 +1,7 @@
 # Plan: PostgreSQL infrastructure and data model
 
+> **Later change:** loading real files led to `004_real_data_fixes.sql`. It replaces `country_code` with `country`, leaves cargo services out of `long_haul_share` and adds `ingest_run.files`. Ingest replaces whole months instead of upserting.
+
 ## Context
 
 Only the agent loop, SSE server and empty tool registry exist. Ingest, scoring, tools and chat persistence all need somewhere to store data. This step creates the database and the full schema, so the model is approved before any ingest code is written.

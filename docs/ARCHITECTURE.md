@@ -129,8 +129,8 @@ The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source
 
 | Table | One row per | Main columns |
 |---|---|---|
-| `ingest_run` | load of one source | `source`, `status`, `fetched_at`, `period_end` ("data through"), `row_count` |
-| `airport` | airport, including foreign destinations | `iata` (key), `faa_code`, `name`, `country_code`, `state`, `region`, `metro_area` |
+| `ingest_run` | load of one source | `source`, `status`, `fetched_at`, `period_end` ("data through"), `row_count`, `files` |
+| `airport` | airport, including foreign destinations | `iata` (key), `faa_code`, `name`, `country`, `state`, `region`, `metro_area` |
 | `segment_month` | origin, destination, carrier, aircraft type, cabin type, service class, month | `seats`, `passengers`, `departures_scheduled`, `departures_performed`, `distance_miles` |
 | `delay_month` | airport, month | `arrivals`, `arrivals_late_15`, late arrivals by cause |
 | `demand_year` | airport, fiscal year (October to September) | `enplanements`, `operations`, `is_forecast` |
@@ -140,6 +140,7 @@ The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source
 - Every fact row has an `ingest_run_id`, which gives its source, fetch date and data-through date.
 - `region` is computed from `state`, using the 9 Census divisions plus "US Territories". It is null for foreign airports.
 - `capacity_constraint` is researched by hand. It qualifies the score and explains "why", but does not feed the formula.
+- `metro_area` is the city of the busiest airport among those that share a BTS city code. LAX, SNA, BUR, LGB and ONT are all "Los Angeles, CA".
 - Cabin type is the T-100 aircraft configuration code: 1 passenger, 2 cargo, 3 combined, 4 amphibious.
 - `airport_year_metrics` counts traffic at the origin, so `passengers` means departing passengers. It ignores months after the last successful T-100 `period_end`. Growth is annualized, and null unless both years are complete.
 
@@ -166,7 +167,7 @@ The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source
 | Long-haul share | departures at or above the threshold / all departures | Threshold proposed: 3,000 miles |
 | Growth | annualized passenger growth; both 3 and 5 years are stored | Window for scoring open |
 
-For long-haul share, exclude cargo-only flights by default, say so, and report the figure including cargo for Anchorage.
+For long-haul share, exclude cargo flights by default, say so, and report the figure including cargo for Anchorage. A passenger flight has cabin type other than 2 **and** service class F or L, because some passenger aircraft fly all-cargo services.
 
 ### Opportunity score (Proposed, weights are placeholders)
 
@@ -201,19 +202,17 @@ A larger terminal does not fix a runway or regulatory limit, so the answer must 
 
 ## 7. Data sources
 
-These were found through search and have **not been called yet**. Verify access, fields and coverage before building on them.
+The first three are verified: `ingest` downloads them and the loaded totals were checked. The others have **not been built on yet**.
 
 | Need | Source | Access |
 |---|---|---|
-| Route-level traffic, seats, distance | BTS T-100 Segment, all carriers | TranStats download |
-| Monthly traffic by origin airport | BTS open data (T-100 summaries) | Socrata API |
-| International airport pairs | US DOT International Air Passenger and Freight Statistics | Socrata API, data.transportation.gov |
-| Annual airport totals (domestic, US carriers) | BTS T-100 Domestic Market and Segment | ArcGIS REST |
-| Demand history and forecast | FAA Terminal Area Forecast | XLSX download |
-| Historical delays | BTS on-time data | Download; no airport-level API found |
+| Route-level traffic, seats, distance | BTS T-100 Segment: Data Bank 28DS (domestic) and 28IS (international) | Zip per 12 months, linked from [bts.gov](https://www.bts.gov/airline-data-downloads) |
+| Historical delays | BTS Airline Service Quality Performance 234 (on-time data) | Zip per month, one line per flight, same page |
+| Demand history and forecast | FAA Terminal Area Forecast | Zip of XLSX files, [taf.faa.gov](https://taf.faa.gov/) |
 | Live status | `https://nasstatus.faa.gov/api/airport-status-information` | XML API |
+| Monthly totals by origin airport, to cross-check | BTS open data, `r495-tyji` | Socrata API, data.bts.gov |
 
-Use APIs first and bulk files for the gaps.
+TranStats has the same BTS data, but it dropped every connection when tried in December 2026.
 
 **Known traps**
 - T-100 is monthly and published about 10 weeks after the month ends. International data comes about 3 months after domestic.
@@ -221,25 +220,34 @@ Use APIs first and bulk files for the gaps.
 - Use one common end date for domestic and international data, or long-haul share will be understated.
 - T-100 segment passengers and market passengers are different counts. Use segment data for load factor.
 - Published T-100 figures can be revised.
+- BTS and FAA use different codes for some airports, and BTS can rename one. The known cases are in `src/ingest/airport-codes.ts`.
+- Foreign carriers do not report scheduled departures, so the column is 0 for them.
+- FAA operations include private and military flights. Do not compare them with T-100 departures.
 
 ## 8. Ingestion
 
-**Build now**
-- One `ingest` command that is safe to rerun. Upsert on the full row grain in section 5.
-- Reload the last 12 months each time to pick up revisions.
-- Sum T-100 rows that share the same key, because the raw file has extra dimensions.
-- Set the T-100 `period_end` to the last month that has both domestic and international data.
-- Commit the `running` row in `ingest_run` first. Then load the data, mark the run `succeeded` and refresh `airport_year_metrics` in one transaction.
-- After reloading a month, delete its rows that still have an older `ingest_run_id`. BTS withdrew them, and an upsert would leave them behind.
+**Built** (`apps/server/src/ingest`)
+- `npm run ingest` is one unattended command, meant for cron. It finds new release files, downloads them to `data/raw/`, loads them and exits non-zero if anything went wrong. Files already loaded are skipped, so it is safe to rerun.
+- `--offline` uses only the files in `data/raw/`. Files can also be put there by hand.
+- T-100: the newest 12-month file, which picks up revisions, plus December files back to 5 years before the last complete year. A newer file always wins for the months it covers.
+- On-time data: every month since the start of the last complete year.
+- A T-100 period is loaded only when both its domestic and international files exist, so both always end in the same month.
+- T-100 rows that share a key are summed, because the raw file has extra dimensions.
+- Each load replaces whole months, which also removes rows that BTS has withdrawn.
+- The `running` row in `ingest_run` is committed first. The data, the `succeeded` status and the refreshed `airport_year_metrics` are then committed together. If a load fails, the previous data stays and the other files still load.
+- The column count and months of every file are checked before its data is stored.
+- Every online run compares T-100 passengers per US airport with the BTS open data API, over the months of our newest 12 that the API has. It warns about airports above 10,000 passengers that differ by more than 2%. The warning is only logged and does not change the exit code, because the API can be behind or down while our data is fine.
+
+**Still to do in the tools**
 - Return `data_through` in every answer.
 
 **Describe in the design document only**
-- Weekly scheduled run, staging tables, validation checks (row counts, missing months, large swings), and alerts. If a check fails, keep the previous data.
+- The cron schedule (weekly), alerts on a non-zero exit, and checks for large swings against the previous data.
 
 ## 9. Build order
 
 1. Database and schema (done).
-2. Verify the data sources, then ingest.
+2. Data sources and ingest (done).
 3. Answer all four sample questions with plain SQL before writing agent code.
 4. Build scoring, with unit tests.
 5. Build the typed tools.

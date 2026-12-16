@@ -15,13 +15,14 @@ interface Segment {
   seats?: number;
   passengers?: number;
   miles?: number;
+  serviceClass?: string;
 }
 
 async function addSegment(s: Segment): Promise<void> {
   const departures = s.departures ?? 1;
   await db.query(
     `INSERT INTO aviation.segment_month VALUES
-       ($1, $2, $3, 'AA', '612', $4, 'F', $5, $5, $6, $7, $8, 1)`,
+       ($1, $2, $3, 'AA', '612', $4, $9, $5, $5, $6, $7, $8, 1)`,
     [
       s.origin ?? 'BOS',
       s.dest ?? 'ANC',
@@ -31,6 +32,7 @@ async function addSegment(s: Segment): Promise<void> {
       s.seats ?? 100,
       s.passengers ?? 0,
       s.miles ?? 500,
+      s.serviceClass ?? 'F',
     ],
   );
 }
@@ -65,11 +67,11 @@ beforeAll(async () => {
       ('bts_t100_segment', 'succeeded', '2025-06-30', 1),
       ('bts_on_time', 'succeeded', '2025-06-30', 1),
       ('bts_t100_segment', 'failed', '2025-12-31', 1);
-    INSERT INTO aviation.airport (iata, name, country_code, state) VALUES
-      ('BOS', 'Boston Logan', 'US', 'MA'),
-      ('ANC', 'Anchorage', 'US', 'AK'),
-      ('SJU', 'San Juan', 'US', 'PR'),
-      ('NRT', 'Tokyo Narita', 'JP', NULL);
+    INSERT INTO aviation.airport (iata, name, country, state) VALUES
+      ('BOS', 'Boston Logan', 'United States', 'MA'),
+      ('ANC', 'Anchorage', 'United States', 'AK'),
+      ('SJU', 'San Juan', 'United States', 'PR'),
+      ('NRT', 'Tokyo Narita', 'Japan', NULL);
   `);
 
   // BOS passengers per year: 2018 and 2020 = 12,000; 2023 = 24,000; 2025 = 6 months only.
@@ -84,6 +86,8 @@ beforeAll(async () => {
   await addSegment({ ...anc, dest: 'NRT', departures: 30, miles: 3_000, passengers: 90 });
   await addSegment({ ...anc, dest: 'BOS', departures: 10, miles: 2_999, passengers: 30 });
   await addSegment({ ...anc, dest: 'NRT', departures: 500, miles: 3_000, cabin: 2, seats: 0 });
+  // A passenger aircraft flying an all-cargo service.
+  await addSegment({ ...anc, dest: 'NRT', departures: 70, miles: 3_000, serviceClass: 'P', seats: 0 });
   // SJU has only cargo. NRT is foreign, so it must not get metrics.
   await addSegment({ origin: 'SJU', month: '2023-01-01', cabin: 2, seats: 0 });
   await addSegment({ origin: 'NRT', month: '2023-01-01', passengers: 90 });
@@ -104,6 +108,7 @@ describe('migrations', () => {
       '001_aviation.sql',
       '002_airport_year_metrics.sql',
       '003_chat.sql',
+      '004_real_data_fixes.sql',
     ]);
     expect(await migrate(db)).toEqual([]);
   });
@@ -122,10 +127,10 @@ describe('airport', () => {
 
   it('requires a state for US airports only', async () => {
     const insert = (country: string, state: string | null) =>
-      db.query(`INSERT INTO aviation.airport (iata, name, country_code, state)
+      db.query(`INSERT INTO aviation.airport (iata, name, country, state)
                 VALUES ('XXX', 'Test', $1, $2)`, [country, state]);
-    await expect(insert('US', null)).rejects.toThrow(/check constraint/);
-    await expect(insert('CA', 'ON')).rejects.toThrow(/check constraint/);
+    await expect(insert('United States', null)).rejects.toThrow(/check constraint/);
+    await expect(insert('Canada', 'ON')).rejects.toThrow(/check constraint/);
   });
 });
 
@@ -138,7 +143,7 @@ describe('airport_year_metrics', () => {
     expect(bos).toMatchObject({ traffic_months: 12, delay_months: 2 });
   });
 
-  it('leaves cargo-only flights out of long-haul share', async () => {
+  it('leaves cargo aircraft and cargo services out of long-haul share', async () => {
     const anc = await metrics('ANC', 2023);
     expect(anc.long_haul_share).toBeCloseTo(0.75, 10); // 30 / 40
     expect(anc).toMatchObject({ late_share: null, delay_months: 0 });
