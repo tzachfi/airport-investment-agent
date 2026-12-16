@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The goal is a chat agent that helps investment analysts find US airports where renovation would be most profitable. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the spec. Read it before changing code, and follow its status labels: build **Decided** items as written, keep **Proposed** items easy to change, and ask the user before building anything **Open** (section 10).
 
-Only the infrastructure exists: the agent loop, SSE server, tool registry and a basic chat UI. No tools are registered yet. The database, ingest, scoring, airport tools and chat persistence still have to be built, in the order given in section 9.
+Only the infrastructure exists: the agent loop, SSE server, tool registry, a basic chat UI, and the database schema. No tools are registered yet, the tables are empty, and the server does not connect to the database. Ingest, scoring, airport tools and chat persistence still have to be built, in the order given in section 9.
 
 The stack is decided: TypeScript throughout, Express and the `openai` SDK for the backend, Next.js for the UI.
 
@@ -17,11 +17,14 @@ npm workspaces: `apps/server` (Express agent) and `apps/web` (Next.js chat UI). 
 ```bash
 npm install
 cp .env.example .env                        # set OPENAI_API_KEY; the server exits at startup without it
+npm run db:up                               # start PostgreSQL in Docker
+npm run db:migrate                          # apply pending migrations
+npm run db:reset                            # delete the local database and its data
 npm run dev                                 # both apps: UI on :3001, agent on :3000
 npm run dev:server                          # agent only (also: dev:web)
 npm run build                               # type-check and build both
 npm run typecheck                           # type-check only
-npm test                                    # all tests, no API key or network needed
+npm test                                    # all tests, no API key, network or Docker needed
 npm test -w apps/server -- -t "stops at the step limit"   # one test by name
 docker compose up --build
 ```
@@ -30,7 +33,7 @@ There is no linter or formatter.
 
 Each app has its own `vitest.config.ts`. The server only collects `src/evals/**/*.eval.ts`, and the web app only `lib/**/*.test.ts`. Other test files are silently ignored unless you extend `include`.
 
-The server reads `.env` from the repository root. Next.js does not: web settings go in `apps/web/.env.local`. The only one is `AGENT_URL`, default `http://localhost:3000`.
+The server and the migration script read `.env` from the repository root. Next.js does not: web settings go in `apps/web/.env.local`. The only one is `AGENT_URL`, default `http://localhost:3000`.
 
 ## How the code fits together
 
@@ -40,9 +43,11 @@ Paths in this section are relative to `apps/server` unless they start with `apps
 
 - **Loop:** at most 6 model calls per run. Invalid arguments, unknown tools and thrown errors go back to the model as a `ToolResult` error with a `hint`; they do not end the run.
 - **Adding a tool:** create an `AgentTool` in `src/agent/tools/` with a `.strict()` Zod schema, then add it to the `tools` array in `registry.ts`. The JSON schema sent to the model and the tool list in the system prompt are derived from that array. Behavioral rules are hand-written in `prompts.ts`.
+- **Database:** `db/migrations/*.sql` holds the schema. Add a new numbered file for each change, because applied files are never run again. `src/db/migrate.ts` runs each file in one transaction. `createPool` (`src/db/client.ts`) returns dates as `YYYY-MM-DD` strings and `bigint`/`numeric` as numbers; nothing uses it yet.
 - **UI:** `apps/web/components/chat.tsx` calls `streamAgent` (`apps/web/lib/agent-stream.ts`), which posts to the route handler `apps/web/app/api/agent/stream/route.ts`. That forwards to the server and passes the SSE stream through. Disconnects propagate, so Stop aborts the agent run.
 - **Shared types:** the UI imports `AgentEvent` through the `@server/*` path alias. Use `import type` only, so server code never reaches the browser bundle.
-- **Tests:** `runScripted` in `src/evals/agent.eval.ts` replays scripted model turns through the real loop, with a stand-in `echo_code` tool. Use it for loop and tool behavior. It does not test how a real model picks tools.
+- **Schema tests:** `src/evals/schema.eval.ts` runs the real migrations in PGlite, which is PostgreSQL inside the Node process.
+- **Agent tests:** `runScripted` in `src/evals/agent.eval.ts` replays scripted model turns through the real loop, with a stand-in `echo_code` tool. Use it for loop and tool behavior. It does not test how a real model picks tools.
 
 ## Gaps between the code and the spec
 

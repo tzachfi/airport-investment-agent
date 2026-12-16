@@ -220,21 +220,22 @@ CREATE TABLE chat.chat_message (
 
 | File | Change |
 |---|---|
-| `apps/server/db/migrations/*.sql` | The three files above. Kept outside `src` because `tsc` does not copy SQL. |
-| `apps/server/src/db/client.ts` | `createPool(url)`. Returns `date` as a `YYYY-MM-DD` string, avoiding timezone shifts, and `bigint`/`numeric` as numbers. |
-| `apps/server/src/db/migrate.ts` | Applies pending files in name order, one transaction each, recorded in `public.schema_migration`. Takes an advisory lock and exits non-zero on failure. Uses `fileURLToPath`, because the project path contains spaces. |
+| `db/migrations/*.sql` | The three files above. Kept outside `src` because `tsc` does not copy SQL. |
+| `src/db/client.ts` | `createPool(url)`. Returns `date` as a `YYYY-MM-DD` string, avoiding timezone shifts, and `bigint`/`numeric` as numbers. |
+| `src/db/migrate.ts` | Applies pending files in name order, one transaction each, recorded in `public.schema_migration`. Takes an advisory lock and exits non-zero on failure. Uses `fileURLToPath`, because the project path contains spaces. |
 | `docker-compose.yml` | Add `db` (`postgres:17-alpine`, named volume, health check, published on `127.0.0.1` only) and a one-shot `migrate` service. `agent` waits for `migrate` to succeed. |
-| `apps/server/Dockerfile` | Copy `apps/server/db/` into the final image. |
-| `apps/server/package.json` | Add `pg`, plus `@types/pg` and `@electric-sql/pglite` for development. Scripts: `db:up`, `db:migrate`, `db:reset` (deletes the local volume). |
+| `Dockerfile` | Copy `db/` into the final image. |
+| `package.json` | Add `pg`, plus `@types/pg` and `@electric-sql/pglite` for development. Scripts: `db:up`, `db:migrate`, `db:reset` (deletes the local volume). |
 | `.env.example`, `.env` | Add `DATABASE_URL`. In `.env`, only append this line. |
-| `apps/server/src/evals/schema.eval.ts` | Schema tests, described below. |
+| `src/evals/schema.eval.ts` | Schema tests, described below. |
 | `docs/ARCHITECTURE.md`, `CLAUDE.md`, `README.md` | Record the approved model, adopted items, new commands and build order. |
 
-`apps/server/src/api/server.ts` does not change. It gets a pool when the first tool needs one, so the server still starts without a database.
+`src/api/server.ts` does not change. It gets a pool when the first tool needs one, so the server still starts without a database.
 
 ## 3. Verification
 
-**`npm test`** runs the real migration files in PGlite (PostgreSQL inside the Node process), so it still needs no Docker or network. With a few hand-made rows, it checks that:
+`npm test` runs the real migration files in PGlite (PostgreSQL inside the Node process), so it still needs no Docker or network. With a few hand-made rows, it checks that:
+
 - All migrations apply to an empty database.
 - `region` is correct for BOS, ANC, SJU and a foreign airport.
 - Load factor, late share and long-haul share match hand-calculated values.
@@ -243,6 +244,7 @@ CREATE TABLE chat.chat_message (
 - Duplicate keys, mid-month dates and unknown airports are rejected.
 
 **With Docker** (Docker Desktop is currently stopped and must be started):
+
 1. `npm run db:up && npm run db:migrate`, then migrate again and confirm nothing is applied.
 2. Inspect the tables and view with `psql`.
 3. `docker compose up --build`: `migrate` exits 0 and `/health` responds.
