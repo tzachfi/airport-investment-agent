@@ -1,0 +1,25 @@
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    env_file: .env
+    environment:
+      # Fixed inside the container; PORT from .env selects the host port.
+      PORT: 3000
+    ports:
+      - "${PORT:-3000}:3000"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      AGENT_URL: http://agent:3000
+    ports:
+      - "${WEB_PORT:-3001}:3001"
+    depends_on:
+      agent:
+        condition: service_healthy
+    restart: unless-stopped

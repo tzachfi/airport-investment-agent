@@ -1,0 +1,58 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Goal and current state
+
+The goal is a chat agent that helps investment analysts find US airports where renovation would be most profitable. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the spec. Read it before changing code, and follow its status labels: build **Decided** items as written, keep **Proposed** items easy to change, and ask the user before building anything **Open** (section 10).
+
+Only the infrastructure exists: the agent loop, SSE server, tool registry and a basic chat UI. No tools are registered yet. The database, ingest, scoring, airport tools and chat persistence still have to be built, in the order given in section 9.
+
+The stack is decided: TypeScript throughout, Express and the `openai` SDK for the backend, Next.js for the UI.
+
+## Commands
+
+npm workspaces: `apps/server` (Express agent) and `apps/web` (Next.js chat UI). Requires Node 22+. Run from the repository root.
+
+```bash
+npm install
+cp .env.example .env                        # set OPENAI_API_KEY; the server exits at startup without it
+npm run dev                                 # both apps: UI on :3001, agent on :3000
+npm run dev:server                          # agent only (also: dev:web)
+npm run build                               # type-check and build both
+npm run typecheck                           # type-check only
+npm test                                    # all tests, no API key or network needed
+npm test -w apps/server -- -t "stops at the step limit"   # one test by name
+docker compose up --build
+```
+
+There is no linter or formatter.
+
+Each app has its own `vitest.config.ts`. The server only collects `src/evals/**/*.eval.ts`, and the web app only `lib/**/*.test.ts`. Other test files are silently ignored unless you extend `include`.
+
+The server reads `.env` from the repository root. Next.js does not: web settings go in `apps/web/.env.local`. The only one is `AGENT_URL`, default `http://localhost:3000`.
+
+## How the code fits together
+
+Paths in this section are relative to `apps/server` unless they start with `apps/web`.
+
+`POST /api/agent/stream` (`src/api/server.ts`) validates the request and calls `runAgentLoop` (`src/agent/loop.ts`). Every `AgentEvent` the loop emits is written as one SSE event. The event, tool and result types shared by all layers are in `src/agent/types.ts`.
+
+- **Loop:** at most 6 model calls per run. Invalid arguments, unknown tools and thrown errors go back to the model as a `ToolResult` error with a `hint`; they do not end the run.
+- **Adding a tool:** create an `AgentTool` in `src/agent/tools/` with a `.strict()` Zod schema, then add it to the `tools` array in `registry.ts`. The JSON schema sent to the model and the tool list in the system prompt are derived from that array. Behavioral rules are hand-written in `prompts.ts`.
+- **UI:** `apps/web/components/chat.tsx` calls `streamAgent` (`apps/web/lib/agent-stream.ts`), which posts to the route handler `apps/web/app/api/agent/stream/route.ts`. That forwards to the server and passes the SSE stream through. Disconnects propagate, so Stop aborts the agent run.
+- **Shared types:** the UI imports `AgentEvent` through the `@server/*` path alias. Use `import type` only, so server code never reaches the browser bundle.
+- **Tests:** `runScripted` in `src/evals/agent.eval.ts` replays scripted model turns through the real loop, with a stand-in `echo_code` tool. Use it for loop and tool behavior. It does not test how a real model picks tools.
+
+## Gaps between the code and the spec
+
+- `ToolResult` is `{ ok, data | error }`. The spec's proposed result shape has `status`, `sources`, `assumptions` and `warnings`, and treats `period_not_available` as a status, not an error.
+- `runAgentLoop` takes a single `userMessage` and no history, so follow-up questions need a change there. The UI shows a note about this in `chat.tsx`; remove it when history works. The UI also keeps chats in memory only, so a reload clears them.
+- SSE carries whole steps, and `final_answer` arrives in one piece. Model output is not streamed token by token.
+
+## Constraints
+
+- The LLM provider must stay swappable through `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL`. Use only Chat Completions with function tools. Avoid the Responses API and other OpenAI-only features, which compatible providers may not support.
+- ESM with `NodeNext`: relative imports need the `.js` extension, even from `.ts` files. This applies to `apps/server`; `apps/web` uses `Bundler` resolution and no extensions.
+- Stay on Zod v3. `zod-to-json-schema` produces empty schemas from Zod v4.
+- Give every array in a Zod schema a `.max()`, including airport `codes`. Zod v3 has a memory-exhaustion advisory for unbounded arrays (GHSA-mrhx-c7xc-m3w5).
