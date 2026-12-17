@@ -16,7 +16,7 @@ const result = (toolCallId: string, value: ToolResult): AgentEvent => ({
   tool: 'rank_airports',
   result: value,
 });
-const ok: ToolResult = { ok: true, data: 1 };
+const ok: ToolResult = { ok: true, data: 1, sources: [], assumptions: [], warnings: [] };
 
 describe('toSteps', () => {
   it('joins a call with its result and time', () => {

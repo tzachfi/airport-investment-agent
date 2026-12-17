@@ -2,7 +2,7 @@
 
 A chat agent that helps investment analysts find US airports where renovation would be most profitable. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
-**Status:** only the infrastructure exists (agent loop, SSE server, tool registry, saved chats, chat UI, database, ingest script). No airport tools are connected yet, so it cannot answer airport questions.
+**Status:** in progress. The agent can list the airports in a region, state or metro area. Ranking, comparison, route mix, unmet demand and live status are not built yet.
 
 ## Layout
 

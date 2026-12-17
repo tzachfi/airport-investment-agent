@@ -3,6 +3,7 @@ import { config } from 'dotenv';
 import OpenAI from 'openai';
 import { z } from 'zod';
 import { providerId } from '../agent/history.js';
+import { createTools } from '../agent/tools/registry.js';
 import { createPool } from '../db/client.js';
 import { createApp } from './app.js';
 
@@ -50,6 +51,7 @@ const app = createApp({
   model: env.OPENAI_MODEL,
   provider: providerId(baseURL),
   db: pool,
+  tools: createTools(pool),
 });
 
 const server = app.listen(env.PORT, (error?: Error) => {

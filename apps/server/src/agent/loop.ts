@@ -4,7 +4,7 @@ import type { ZodError } from 'zod';
 import type { SavedMessage } from './history.js';
 import { buildSystemPrompt } from './prompts.js';
 import { parseToolCall, type ParsedCall } from './tool-calls.js';
-import { toOpenAITool, tools as defaultTools } from './tools/registry.js';
+import { toOpenAITool } from './tools/registry.js';
 import type {
   AgentErrorCode,
   AgentEvent,
@@ -24,7 +24,7 @@ export interface RunAgentOptions {
   /** Earlier messages of the same chat, oldest first. */
   history?: readonly ChatCompletionMessageParam[];
   onEvent: (event: AgentEvent) => void;
-  tools?: readonly AgentTool[];
+  tools: readonly AgentTool[];
   maxSteps?: number;
   /** Aborts the run, e.g. when the client disconnects. */
   signal?: AbortSignal;
@@ -61,8 +61,7 @@ export function formatValidationError(toolName: string, error: ZodError): ToolRe
 }
 
 export async function runAgentLoop(options: RunAgentOptions): Promise<AgentRunResult> {
-  const { client, model, provider, userMessage, onEvent, signal } = options;
-  const tools = options.tools ?? defaultTools;
+  const { client, model, provider, userMessage, tools, onEvent, signal } = options;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
 
   const openAITools = tools.map(toOpenAITool);

@@ -46,7 +46,7 @@ const conversation: SavedMessage[] = [
   { role: 'assistant', content: { provider: PROVIDER, model: MODEL, message: toolCallMessage } },
   {
     role: 'tool',
-    content: { toolCallId: 'call_1', tool: 'echo_code', result: { ok: true, data: { code: 'SFO' } } },
+    content: { toolCallId: 'call_1', tool: 'echo_code', result: { ok: true, data: { code: 'SFO' }, sources: [], assumptions: [], warnings: [] } },
   },
   { role: 'assistant', content: { provider: PROVIDER, model: MODEL, message: answerMessage } },
 ];
@@ -55,7 +55,7 @@ const userParam = { role: 'user', content: 'Echo SFO' };
 const toolParam = {
   role: 'tool',
   tool_call_id: 'call_1',
-  content: '{"ok":true,"data":{"code":"SFO"}}',
+  content: '{"ok":true,"data":{"code":"SFO"},"sources":[],"warnings":[],"assumptions":[]}',
 };
 
 let db: PGlite;
@@ -172,7 +172,7 @@ describe('saved chat history', () => {
             step: 1,
             toolCallId: 'call_1',
             tool: 'echo_code',
-            result: { ok: true, data: { code: 'SFO' } },
+            result: { ok: true, data: { code: 'SFO' }, sources: [], assumptions: [], warnings: [] },
           },
           { type: 'final_answer', step: 2, content: 'The code is SFO.' },
         ],
