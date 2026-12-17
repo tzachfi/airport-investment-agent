@@ -1,0 +1,37 @@
+[
+  {
+    "iata": "BDL",
+    "binding_limit": "terminal",
+    "note": "The airport's master plan says airfield capacity should not be an issue during the planning period, but forecasts a need for more than the existing 23 gates from 2022, and 29 gates by 2037. It also lists crowding at the security checkpoint. The plan dates from before COVID, and the airport has expanded the terminal since.",
+    "source_url": "https://bradleyairport.com/wp-content/uploads/2019/10/BDL-Final-Master-Plan-Full.pdf",
+    "reviewed_at": "2026-12-17"
+  },
+  {
+    "iata": "LAX",
+    "binding_limit": "runway",
+    "note": "The FAA lists LAX among the capacity-constrained US airports. It reviews airline schedules there based on runway capacity, through voluntary cooperation and not a fixed limit. Gates are assigned separately by the airport.",
+    "source_url": "https://www.federalregister.gov/documents/2026/10/09/2026-20784/notice-of-submission-deadline-for-schedule-information-for-chicago-ohare-international-airport-john",
+    "reviewed_at": "2026-12-17"
+  },
+  {
+    "iata": "ORD",
+    "binding_limit": "regulation",
+    "note": "An FAA order limits the number of scheduled flights until October 30, 2027. The FAA gives airfield construction as the reason, so this limit may be temporary.",
+    "source_url": "https://www.federalregister.gov/documents/2026/07/14/2026-14147/operating-limitations-at-chicago-ohare-international-airport",
+    "reviewed_at": "2026-12-17"
+  },
+  {
+    "iata": "SFO",
+    "binding_limit": "runway",
+    "note": "An FAA study of airport capacity (2015) names runway capacity as a cause of congestion, and says SFO cannot easily be expanded because of its physical constraints. News reports say the FAA also restricted side-by-side landings in 2026, which lowered the arrival rate. That was not confirmed in an official source.",
+    "source_url": "https://www.faa.gov/sites/faa.gov/files/airports/resources/publications/reports/FACT3-Airport-Capacity-Needs-in-the-NAS.pdf",
+    "reviewed_at": "2026-12-17"
+  },
+  {
+    "iata": "SNA",
+    "binding_limit": "regulation",
+    "note": "A legal settlement limits passengers to 12.2 or 12.5 million a year, arriving and departing, from 2026 through 2030. Which one applies depends on earlier traffic and on mitigation measures. It also limits daily departures and keeps a night curfew.",
+    "source_url": "https://www.ocair.com/about/administration/settlement-agreement/key-provisions-settlement-agreement",
+    "reviewed_at": "2026-12-17"
+  }
+]

@@ -4,9 +4,12 @@ import { config } from 'dotenv';
 import { createPool } from '../db/client.js';
 import { ingest } from './run.js';
 
-// Both paths are the same depth from src/ingest and dist/ingest.
+// The paths are the same depth from src/ingest and dist/ingest.
 const ENV_FILE = fileURLToPath(new URL('../../../../.env', import.meta.url));
 const DATA_DIR = fileURLToPath(new URL('../../../../data/raw', import.meta.url));
+const CONSTRAINTS_FILE = fileURLToPath(
+  new URL('../../db/capacity-constraints.json', import.meta.url),
+);
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { offline: { type: 'boolean', default: false } } });
@@ -22,6 +25,7 @@ async function main(): Promise<void> {
         db: { query: (sql, params) => client.query(sql, params) },
         dir: DATA_DIR,
         offline: values.offline,
+        constraintsFile: CONSTRAINTS_FILE,
       });
       if (problems.length > 0) {
         console.error(`\nFinished with problems:\n${problems.map((p) => `- ${p}`).join('\n')}`);

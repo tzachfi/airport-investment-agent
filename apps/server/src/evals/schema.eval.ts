@@ -111,9 +111,34 @@ describe('migrations', () => {
       '003_chat.sql',
       '004_real_data_fixes.sql',
       '005_chat_turns.sql',
+      '006_departure_delays.sql',
     ]);
     expect(await migrate(db)).toEqual([]);
   });
+
+  it('006 keeps on-time data, and marks it for loading again', async () => {
+    const old = new PGlite();
+    const apply = async (name: string) =>
+      old.exec(await readFile(new URL(`../../db/migrations/${name}`, import.meta.url), 'utf8'));
+    for (const name of firstRun.slice(0, 5)) await apply(name);
+    await old.exec(`
+      INSERT INTO aviation.ingest_run (source, status, period_end, row_count, files) VALUES
+        ('bts_on_time', 'succeeded', '2026-06-30', 1, '{a.zip}'),
+        ('bts_t100_segment', 'succeeded', '2026-06-30', 1, '{b.zip}');
+      INSERT INTO aviation.airport (iata, name, country, state) VALUES ('BOS', 'B', 'United States', 'MA');
+      INSERT INTO aviation.delay_month (iata, month, arrivals, arrivals_late_15, ingest_run_id)
+        VALUES ('BOS', '2026-06-01', 10, 2, 1);`);
+    await apply(firstRun[5]!);
+
+    const runs = await old.query('SELECT source, files FROM aviation.ingest_run ORDER BY id');
+    expect(runs.rows).toEqual([
+      { source: 'bts_on_time', files: [] },
+      { source: 'bts_t100_segment', files: ['b.zip'] },
+    ]);
+    const delays = await old.query('SELECT arrivals, departures FROM aviation.delay_month');
+    expect(delays.rows).toEqual([{ arrivals: 10, departures: null }]);
+    await old.close();
+  }, 60_000);
 
   it('005 assigns turns to chats saved before it', async () => {
     const old = new PGlite();

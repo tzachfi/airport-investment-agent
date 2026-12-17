@@ -1,7 +1,12 @@
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PGlite, types } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { migrate } from '../db/migrate.js';
 import { checkT100, parseBtsTotals } from '../ingest/check.js';
+import { loadConstraints } from '../ingest/constraints.js';
 import { recordRun, type Source } from '../ingest/db.js';
 import { zipLinks } from '../ingest/files.js';
 import { loadOnTime, parseOnTime } from '../ingest/on-time.js';
@@ -241,7 +246,7 @@ describe('loading', () => {
 
   function flight(dest: string, delay: number, extra: Record<number, string> = {}): string {
     const f = new Array<string>(71).fill('0');
-    Object.assign(f, { 7: dest, 8: '20250103', 21: String(delay), 29: '' }, extra);
+    Object.assign(f, { 6: 'SNA', 7: dest, 8: '20250103', 21: String(delay), 29: '' }, extra);
     return f.join('|');
   }
 
@@ -261,10 +266,70 @@ describe('loading', () => {
     await run('bts_on_time', (id) => loadOnTime(db, id, '202501', delays));
     expect(
       await rows(`SELECT arrivals, arrivals_late_15, late_carrier, late_nas, late_weather
-                  FROM aviation.delay_month`),
+                  FROM aviation.delay_month WHERE iata = 'LAX'`),
     ).toEqual([
       { arrivals: 4, arrivals_late_15: 2, late_carrier: 1.25, late_nas: 0.75, late_weather: 0 },
     ]);
+  });
+
+  it('counts departure delays by origin', async () => {
+    await loadSegments(PERIOD, []);
+    const delays = await parseOnTime(
+      lines([
+        flight('LAX', 0, { 20: '-10' }), // early counts as 0
+        flight('LAX', 0, { 20: '14' }),
+        flight('LAX', 0, { 20: '15' }),
+        flight('LAX', 0, { 20: '31', 38: '1' }), // diverted, but it did depart
+        flight('LAX', 0, { 20: '', 29: 'B' }), // cancelled
+      ]),
+      '202501',
+    );
+    await run('bts_on_time', (id) => loadOnTime(db, id, '202501', delays));
+    expect(
+      await rows(`SELECT iata, arrivals, departures, departures_late_15, departure_delay_minutes
+                  FROM aviation.delay_month ORDER BY iata`),
+    ).toEqual([
+      { iata: 'LAX', arrivals: 3, departures: 0, departures_late_15: 0, departure_delay_minutes: 0 },
+      { iata: 'SNA', arrivals: 0, departures: 4, departures_late_15: 2, departure_delay_minutes: 60 },
+    ]);
+    await expect(parseOnTime(lines([flight('LAX', 0, { 20: '' })]), '202501')).rejects.toThrow(
+      /no departure delay/,
+    );
+  });
+
+  it('loads what limits each airport, and keeps the old rows if the file is wrong', async () => {
+    await loadSegments(PERIOD, []);
+    const file = path.join(tmpdir(), `constraints-${process.pid}.json`);
+    const lax = {
+      iata: 'LAX', binding_limit: 'runway', note: 'n', source_url: 'https://x.test', reviewed_at: '2026-01-05',
+    };
+    const load = async (value: unknown) => {
+      await writeFile(file, JSON.stringify(value));
+      return loadConstraints(db, file);
+    };
+    try {
+      expect(await load([lax, { ...lax, iata: 'SNA' }])).toBe(2);
+      expect(await load([lax])).toBe(1);
+      await expect(load([{ ...lax, iata: 'ZZZ' }])).rejects.toThrow(/ZZZ/);
+      await expect(load([lax, lax])).rejects.toThrow(/twice/);
+      await expect(load([{ ...lax, binding_limit: 'parking' }])).rejects.toThrow();
+      await expect(load([{ ...lax, source_url: '' }])).rejects.toThrow();
+      expect(await rows('SELECT iata FROM aviation.capacity_constraint')).toEqual([{ iata: 'LAX' }]);
+    } finally {
+      await rm(file, { force: true });
+    }
+  });
+
+  it('accepts the real file of limits', async () => {
+    const file = fileURLToPath(new URL('../../db/capacity-constraints.json', import.meta.url));
+    const codes = JSON.parse(await readFile(file, 'utf8')).map(({ iata }: any) => iata);
+    for (const code of codes) {
+      await db.query(
+        `INSERT INTO aviation.airport (iata, name, country, state) VALUES ($1, $1, 'United States', 'CA')`,
+        [code],
+      );
+    }
+    expect(await loadConstraints(db, file)).toBe(codes.length);
   });
 
   it('loads the FAA forecast for T-100 airports, across different codes', async () => {

@@ -74,7 +74,7 @@ flowchart LR
 | `rank_airports(codes?, weights?, limit?)` (built) | Which are strong candidates for terminal expansion? | `segment_month`, `delay_month`, `capacity_constraint` |
 | `compare_airports(codes, metrics, from?, to?)` (built) | How does congestion compare between LA and Santa Ana? | `segment_month`, `delay_month` |
 | `get_route_mix(code, long_haul_miles?, from?, to?)` (built) | What percentage of Anchorage flights are long haul? | `segment_month` |
-| `estimate_unmet_demand(code)` | What is the unmet demand at SFO, and why? | `airport_year_metrics`, `demand_year`, `capacity_constraint` |
+| `estimate_unmet_demand(code, from?, to?)` (built) | What is the unmet demand at SFO, and why? | `segment_month`, `delay_month`, `demand_year`, `capacity_constraint` |
 | `get_live_status(code)` (built) | Is SFO delayed right now? | FAA live status API |
 
 **Behavior**
@@ -95,6 +95,12 @@ flowchart LR
 - Each airport has its rank in the list and nationally, its score, and the figure, percentile and points of each component.
 - Always uses the latest 12 months that all sources cover. There is no period input, because delay data starts only in 2025.
 - Shows what limits an airport if `capacity_constraint` has it, and warns if it has not been researched. This never changes the score.
+
+**`estimate_unmet_demand`** (Decided)
+- Takes one airport, and an optional range of months. Returns the estimate in section 6, always as a range, with a national percentile.
+- Explains it with the 5 routes that add most, late arrivals by cause, and what limits the airport if `capacity_constraint` has it.
+- Shows the FAA passenger forecast for 5 years later. This is future demand, so it is never added to the estimate.
+- Shows the extra time that departure delays keep passengers in the terminal. This is separate from the estimate and from the ranking score.
 
 **`compare_airports`** (Decided)
 - Takes 2 to 10 codes and one or more of `congestion`, `traffic` and `growth`. Code returns the highest, the lowest and the difference for each figure.
@@ -169,14 +175,14 @@ The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source
 | `ingest_run` | load of one source | `source`, `status`, `fetched_at`, `period_end` ("data through"), `row_count`, `files` |
 | `airport` | airport, including foreign destinations | `iata` (key), `faa_code`, `name`, `country`, `state`, `region`, `metro_area` |
 | `segment_month` | origin, destination, carrier, aircraft type, cabin type, service class, month | `seats`, `passengers`, `departures_scheduled`, `departures_performed`, `distance_miles` |
-| `delay_month` | airport, month | `arrivals`, `arrivals_late_15`, late arrivals by cause |
+| `delay_month` | airport, month | `arrivals`, `arrivals_late_15`, late arrivals by cause, `departures`, `departures_late_15`, `departure_delay_minutes` |
 | `demand_year` | airport, fiscal year (October to September) | `enplanements`, `operations`, `is_forecast` |
 | `capacity_constraint` | airport | `binding_limit` (`terminal`, `runway` or `regulation`), `note`, `source_url`, `reviewed_at` |
 | `airport_year_metrics` | US airport, calendar year (materialized view) | `passengers`, `load_factor`, `growth_3y`, `growth_5y`, `late_share`, `long_haul_share`, `traffic_months`, `delay_months` |
 
 - Every fact row has an `ingest_run_id`, which gives its source, fetch date and data-through date.
 - `region` is computed from `state`, using the 9 Census divisions plus "US Territories". It is null for foreign airports.
-- `capacity_constraint` is researched by hand. It qualifies the score and explains "why", but does not feed the formula.
+- `capacity_constraint` is researched by hand, in `apps/server/db/capacity-constraints.json`. Every ingest replaces the table with that file. An airport is listed only if an official source names its limit. It qualifies the score and explains "why", but does not feed the formula.
 - `metro_area` is the city of the busiest airport among those that share a BTS city code. LAX, SNA, BUR, LGB and ONT are all "Los Angeles, CA".
 - Cabin type is the T-100 aircraft configuration code: 1 passenger, 2 cargo, 3 combined, 4 amphibious.
 - `airport_year_metrics` counts traffic at the origin, so `passengers` means departing passengers. It ignores months after the last successful T-100 `period_end`. Growth is annualized, and null unless both years are complete.
@@ -237,7 +243,15 @@ The score is a **proxy** for profitability. Real ROI would need construction cos
 
 ### Unmet demand
 
-It cannot be observed directly. Return an estimate with its assumptions and likely causes. Useful signals are high load factors, delays, forecast growth, and the binding constraint. The exact method is **Open**.
+It cannot be observed directly, so it is an estimate of the passengers turned away from full flights, with its assumptions and likely causes. The method is **Decided**: the airline "spill" model (`src/scoring/spill.ts`).
+
+- Demand for a flight varies around an average, and passengers above the number of seats are turned away. For each airline, route and month, code finds the average demand that explains how full the flights were. Demand minus passengers carried is the estimate.
+- How much demand varies cannot be seen in our data. The result is a range for a standard deviation of 20% to 40% of average demand, the typical range in MIT's airline management course notes (16.75J).
+- The range is wide: 960,000 to 6,500,000 passengers a year at SFO. Never show a midpoint. Comparing airports is more reliable than the figures themselves.
+- Flights above 95% full count as 95%, because the model is unstable above that.
+- Many turned-away passengers take another flight. People who never tried to book are not counted.
+
+**Time in the terminal.** Departure delays give passengers more time to spend money. The tool reports the average delay and the extra passenger-hours, without a value in dollars, because there is no sales data. A 2024 study (Wu, Morlotti and Mantin) links 10% more time in the terminal to about 8% more food and beverage revenue, but considers an average delay of about 12 minutes too short for much extra spending.
 
 A larger terminal does not fix a runway or regulatory limit, so the answer must name the binding constraint.
 
@@ -291,7 +305,7 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 2. Data sources and ingest (done).
 3. Answer all four sample questions with plain SQL before writing agent code.
 4. Build scoring, with unit tests (done).
-5. Build the typed tools (in progress: all but `estimate_unmet_demand` are done).
+5. Build the typed tools (done).
 6. Build chat persistence (done on the server).
 7. Finish the chat UI: follow-ups, and list and reopen chats (done; cards and charts for results wait for the tools).
 8. Write the design document.
@@ -307,5 +321,4 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 
 ## 10. Open questions: ask before building
 
-1. Method for estimating unmet demand.
-2. Whether to adopt the items still marked Proposed.
+1. Whether to adopt the items still marked Proposed.

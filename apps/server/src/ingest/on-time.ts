@@ -4,8 +4,10 @@ import { firstDay, lastDay } from './releases.js';
 
 /** Column positions. One line is one scheduled flight of a reporting carrier. */
 const COL = {
+  origin: 6,
   dest: 7,
   date: 8,
+  departureDelay: 20, // minutes at the gate, negative when early
   arrivalDelay: 21, // minutes, negative when early
   cancellationCode: 29,
   firstCause: 30, // carrier, weather, NAS, security, late aircraft: minutes each
@@ -20,14 +22,37 @@ export interface AirportDelays {
   late: number;
   /** Late arrivals by cause. A flight with several causes is split by their minutes. */
   causes: number[];
+  departures: number;
+  departuresLate: number;
+  /** Early departures count as 0. */
+  departureDelayMinutes: number;
 }
 
-/** Totals by destination. Cancelled and diverted flights never arrived, so they are left out. */
+/**
+ * Arrivals by destination and departures by origin. Cancelled flights are left out. A diverted
+ * flight departed but never arrived at its destination, so it only counts as a departure.
+ */
 export async function parseOnTime(
   lines: AsyncIterable<string>,
   month: string,
 ): Promise<Map<string, AirportDelays>> {
   const airports = new Map<string, AirportDelays>();
+  const totals = (stored: string): AirportDelays => {
+    const code = storedCode(stored);
+    let airport = airports.get(code);
+    if (!airport) {
+      airport = {
+        arrivals: 0,
+        late: 0,
+        causes: new Array<number>(CAUSES).fill(0),
+        departures: 0,
+        departuresLate: 0,
+        departureDelayMinutes: 0,
+      };
+      airports.set(code, airport);
+    }
+    return airport;
+  };
   for await (const line of lines) {
     if (!line) continue;
     const f = line.split('|');
@@ -37,14 +62,17 @@ export async function parseOnTime(
     if (!f[COL.date]!.startsWith(month)) {
       throw new Error(`On-time: date ${f[COL.date]} is outside ${month}`);
     }
-    if (f[COL.cancellationCode] || f[COL.diversions] !== '0') continue;
+    if (f[COL.cancellationCode]) continue;
 
-    const code = storedCode(f[COL.dest]!);
-    let airport = airports.get(code);
-    if (!airport) {
-      airport = { arrivals: 0, late: 0, causes: new Array<number>(CAUSES).fill(0) };
-      airports.set(code, airport);
-    }
+    const departureDelay = Number(f[COL.departureDelay] || NaN);
+    if (Number.isNaN(departureDelay)) throw new Error(`On-time: no departure delay: ${line}`);
+    const origin = totals(f[COL.origin]!);
+    origin.departures += 1;
+    origin.departureDelayMinutes += Math.max(departureDelay, 0);
+    if (departureDelay >= LATE_MINUTES) origin.departuresLate += 1;
+    if (f[COL.diversions] !== '0') continue;
+
+    const airport = totals(f[COL.dest]!);
     airport.arrivals += 1;
 
     const delay = Number(f[COL.arrivalDelay] || NaN);
@@ -79,6 +107,9 @@ export async function loadOnTime(
       d.arrivals,
       d.late,
       ...d.causes.map((cause) => cause.toFixed(2)),
+      d.departures,
+      d.departuresLate,
+      d.departureDelayMinutes,
       runId,
     ]);
   if (rows.length === 0) throw new Error('On-time: no known airports. Load T-100 first.');
@@ -97,6 +128,9 @@ export async function loadOnTime(
       late_nas: 'numeric',
       late_security: 'numeric',
       late_aircraft: 'numeric',
+      departures: 'integer',
+      departures_late_15: 'integer',
+      departure_delay_minutes: 'bigint',
       ingest_run_id: 'integer',
     },
     rows,
