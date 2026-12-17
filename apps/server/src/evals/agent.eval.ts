@@ -18,7 +18,7 @@ const echoTool: AgentTool<z.infer<typeof echoInput>> = {
   description: 'Returns the code it was given.',
   schema: echoInput,
   async execute({ code }) {
-    return { ok: true, data: { code } };
+    return { ok: true, data: { code }, sources: [], assumptions: [], warnings: [] };
   },
 };
 

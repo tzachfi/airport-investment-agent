@@ -32,7 +32,7 @@ const figureTool: AgentTool = {
   name: 'get_figure',
   description: 'Returns a figure.',
   schema: z.object({}).strict(),
-  execute: async () => ({ ok: true, data: { figure } }),
+  execute: async () => ({ ok: true, data: { figure }, sources: [], assumptions: [], warnings: [] }),
 };
 
 interface ModelRequest {

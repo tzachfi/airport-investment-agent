@@ -15,8 +15,23 @@ export interface ToolError {
   issues?: { path: string; message: string }[];
 }
 
+export interface ToolSource {
+  name: string;
+  /** Last month covered, as YYYY-MM. Not the date it was fetched. */
+  data_through: string;
+  /** YYYY-MM-DD */
+  fetched_at: string;
+}
+
 export type ToolResult<TData = unknown> =
-  | { ok: true; data: TData }
+  | {
+      ok: true;
+      data: TData;
+      /** The evidence behind `data`. Required, so no tool can leave it out. */
+      sources: ToolSource[];
+      assumptions: string[];
+      warnings: string[];
+    }
   | { ok: false; error: ToolError };
 
 export interface AgentTool<TInput = unknown> {

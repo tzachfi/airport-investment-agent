@@ -33,8 +33,7 @@ export interface AppOptions {
   /** Identifies the API behind `client`. See `providerId`. */
   provider: string;
   db: ChatDb;
-  /** Defaults to the registered tools. */
-  tools?: readonly AgentTool[];
+  tools: readonly AgentTool[];
 }
 
 /** A failed database call. Reported as a 503. */

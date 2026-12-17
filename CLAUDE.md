@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The goal is a chat agent that helps investment analysts find US airports where renovation would be most profitable. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the spec. Read it before changing code, and follow its status labels: build **Decided** items as written, keep **Proposed** items easy to change, and ask the user before building anything **Open** (section 10).
 
-Only the infrastructure exists: the agent loop, SSE server, tool registry, saved chats, the chat UI, the database and the ingest script. No tools are registered yet. Scoring and airport tools still have to be built, in the order given in section 9.
+The infrastructure exists: the agent loop, SSE server, tool registry, saved chats, the chat UI, the database and the ingest script. Tools are being added one at a time. `find_airports` is the only one so far. Scoring and the other tools in section 4 still have to be built.
 
 The stack is decided: TypeScript throughout, Express and the `openai` SDK for the backend, Next.js for the UI.
 
@@ -44,7 +44,7 @@ Paths in this section are relative to `apps/server` unless they start with `apps
 `POST /api/agent/stream` (`src/api/app.ts`) validates the request, saves the question, and calls `runAgentLoop` (`src/agent/loop.ts`) with the chat's history. Every `AgentEvent` is written as one SSE event. `src/api/server.ts` only reads the environment, connects and listens. The event, tool and result types shared by all layers are in `src/agent/types.ts`.
 
 - **Loop:** at most 6 model calls per run. Invalid arguments, unknown tools and thrown errors go back to the model as a `ToolResult` error with a `hint`; they do not end the run.
-- **Adding a tool:** create an `AgentTool` in `src/agent/tools/` with a `.strict()` Zod schema, then add it to the `tools` array in `registry.ts`. The JSON schema sent to the model and the tool list in the system prompt are derived from that array. Behavioral rules are hand-written in `prompts.ts`.
+- **Adding a tool:** write a function in `src/agent/tools/` that takes the database and returns an `AgentTool` with a `.strict()` Zod schema, then add it to `createTools` in `registry.ts`. Successful results must include `sources`, `assumptions` and `warnings`. `latestT100Window` in `t100.ts` gives the latest 12 months and their source. The JSON schema sent to the model and the tool list in the system prompt are derived from that list. Behavioral rules are hand-written in `prompts.ts`.
 - **Chats:** `src/db/chat-store.ts` holds the SQL. `src/agent/history.ts` defines the saved format, limits what the model sees, and rebuilds events for `GET /api/sessions/:id`. Only completed runs save more than the question, and questions without an answer are not sent to the model again. Each message has the `turn` of its question, so runs may overlap. `final_answer` is sent after the save. Assistant messages are saved exactly as the provider returned them, because Gemini needs its `extra_content` back; never send them to the UI.
 - **Database:** `db/migrations/*.sql` holds the schema. Add a new numbered file for each change, because applied files are never run again. `src/db/migrate.ts` runs each file in one transaction. `createPool` (`src/db/client.ts`) returns dates as `YYYY-MM-DD` strings and `bigint`/`numeric` as numbers.
 - **Ingest:** `src/ingest/run.ts` goes through the sources in order: T-100, on-time, FAA forecast. T-100 must be first because it provides the airports. `releases.ts` decides which files are needed, and `t100.ts`, `on-time.ts` and `taf.ts` each parse and load one format. `check.ts` compares the loaded T-100 totals with the BTS API and only warns. Everything takes one connection (`Db`), so tests can pass PGlite.
@@ -52,13 +52,13 @@ Paths in this section are relative to `apps/server` unless they start with `apps
 - **Progress card:** `toSteps` (`apps/web/lib/steps.ts`) turns a turn's events into the rows shown by `progress.tsx`. A new tool needs no UI change.
 - **Look:** plain CSS in `apps/web/app/globals.css`. The colors and sizes come from the Stitch project `4093890036179068538`. Its comments are only visible in a browser, not through the Stitch MCP. Fonts are downloaded by `next/font` at build time, so a build needs network access.
 - **Shared types:** the UI imports `AgentEvent` through the `@server/*` path alias. Use `import type` only, so server code never reaches the browser bundle.
-- **Database tests:** `schema`, `ingest`, `history` and `chat` in `src/evals` run the real migrations in PGlite, which is PostgreSQL inside the Node process.
+- **Database tests:** `schema`, `ingest`, `history`, `chat` and `find-airports` in `src/evals` run the real migrations in PGlite, which is PostgreSQL inside the Node process.
 - **API tests:** `src/evals/chat.eval.ts` sends HTTP requests to `createApp` with a scripted model.
 - **Agent tests:** `runScripted` in `src/evals/agent.eval.ts` replays scripted model turns through the real loop, with a stand-in `echo_code` tool. Use it for loop and tool behavior. It does not test how a real model picks tools.
 
 ## Gaps between the code and the spec
 
-- `ToolResult` is `{ ok, data | error }`. The spec's proposed result shape has `status`, `sources`, `assumptions` and `warnings`, and treats `period_not_available` as a status, not an error.
+- `ToolResult` has no `period_not_available` result yet. Add it with the first tool that takes a period. The spec treats it as a status, not an error.
 - Answers are shown as markdown only. The KPI cards, chart and sources box in the mockup wait for real tool results. Follow-up suggestions are GitHub issue #4.
 - SSE carries whole steps, and `final_answer` arrives in one piece. Model output is not streamed token by token.
 

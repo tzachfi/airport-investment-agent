@@ -70,7 +70,7 @@ flowchart LR
 
 | Tool | Example question | Reads from |
 |---|---|---|
-| `find_airports(region)` | Which airports are in New England? | `airport` |
+| `find_airports(region \| states \| metro)` (built) | Which airports are in New England? | `airport`, `segment_month` |
 | `rank_airports(codes, weights?)` | Which are strong candidates for terminal expansion? | `airport_year_metrics`, `capacity_constraint` |
 | `compare_airports(codes, metric)` | How does congestion compare between LA and Santa Ana? | `airport_year_metrics` |
 | `get_route_mix(code, long_haul_miles)` | What percentage of Anchorage flights are long haul? | `segment_month` |
@@ -83,6 +83,13 @@ flowchart LR
 - "LA" defaults to LAX, and the answer states that assumption.
 - Put today's date in the system prompt so relative dates such as "last week" resolve correctly.
 
+**`find_airports`** (Decided)
+- Takes exactly one of `region` (a Census division or "US Territories"), `states` (2-letter codes, also for informal areas such as the West Coast) or `metro` (a city, with the state if ambiguous).
+- `metro` finds the whole metro area, also when the city is not the main one: "Santa Ana" returns the Los Angeles airports and says so. Common spellings such as "Washington DC" and "Dallas-Fort Worth" work.
+- BTS files Guam, American Samoa and the Northern Marianas under "TT". The tool accepts and returns their postal codes instead.
+- Returns US airports with at least 10,000 departing passengers in the latest 12 months of T-100 data, largest first, and the number left out. At most 100 are listed, with a warning if there are more.
+- This cutoff only removes airstrips. The minimum for ranking is a separate, open question.
+
 **`get_live_status`**
 - Description for the LLM: "Current delays, ground stops and closures at an airport. Use only for questions about conditions right now. Do not use for rankings, investment scoring or typical congestion."
 - Cache for a few minutes and use a short timeout.
@@ -93,11 +100,13 @@ flowchart LR
 - Add an optional `period` to the four historical tools (`rank_airports`, `compare_airports`, `get_route_mix`, `estimate_unmet_demand`). Default: the latest 12 complete months.
 - Stretch goal: `get_recent_flights(code, from, to)` using OpenSky. This shows flight activity, not demand. OpenSky is licensed for non-commercial use.
 
-### Result shape (Proposed)
+### Result shape (Decided)
+
+Every successful result has all of these fields:
 
 ```json
 {
-  "status": "ok",
+  "ok": true,
   "data": {},
   "sources": [
     { "name": "BTS T-100 Segment", "data_through": "YYYY-MM", "fetched_at": "YYYY-MM-DD" }
@@ -107,7 +116,9 @@ flowchart LR
 }
 ```
 
-When the requested period is not covered:
+A failed call returns `{ "ok": false, "error": { "code", "message", "hint" } }`.
+
+When the requested period is not covered (Proposed, to be built with the first tool that takes a period):
 
 ```json
 {
@@ -258,7 +269,7 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 2. Data sources and ingest (done).
 3. Answer all four sample questions with plain SQL before writing agent code.
 4. Build scoring, with unit tests.
-5. Build the typed tools.
+5. Build the typed tools (in progress: `find_airports` is done).
 6. Build chat persistence (done on the server).
 7. Finish the chat UI: follow-ups, and list and reopen chats (done; cards and charts for results wait for the tools).
 8. Write the design document.
@@ -275,7 +286,7 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 ## 10. Open questions: ask before building
 
 1. Final score weights and the reason for each.
-2. Minimum passenger count for ranking.
+2. Minimum passenger count for ranking. `find_airports` already leaves out airports below 10,000.
 3. Growth window for scoring: 3 or 5 years. A 5-year window ending in 2025 starts in 2020, so COVID inflates it.
 4. Method for estimating unmet demand.
 5. How "congestion" combines late share, load factor and other inputs.
