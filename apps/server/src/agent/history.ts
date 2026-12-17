@@ -21,6 +21,8 @@ export type SavedMessage =
          * as Gemini's `extra_content`, which Gemini needs back. Do not send it to the UI.
          */
         message: ChatCompletionMessage;
+        /** Questions suggested under an answer. For the UI only, never sent to the model. */
+        suggestions?: string[];
       };
     }
   | { role: 'tool'; content: { toolCallId: string; tool: string; result: ToolResult } };
@@ -74,6 +76,9 @@ export function toTurns(saved: readonly SavedMessage[]): ChatTurn[] {
         if (calls.length === 0) {
           const text = message.content || message.refusal || '';
           events.push({ type: 'final_answer', step, content: text });
+          if (content.suggestions) {
+            events.push({ type: 'suggestions', questions: content.suggestions });
+          }
           continue;
         }
         if (message.content) events.push({ type: 'thought', step, content: message.content });

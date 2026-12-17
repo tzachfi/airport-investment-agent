@@ -86,6 +86,22 @@ export async function appendAnswer(
   if (saved === undefined) throw new Error(`Chat ${sessionId} no longer exists`);
 }
 
+/** Adds suggested questions to the answer of `turn`. */
+export async function saveSuggestions(
+  db: ChatDb,
+  sessionId: string,
+  turn: number,
+  suggestions: readonly string[],
+): Promise<void> {
+  await db.query(
+    `UPDATE chat.chat_message SET content = content || $3::jsonb
+     WHERE session_id = $1 AND seq = (
+       SELECT max(seq) FROM chat.chat_message
+       WHERE session_id = $1 AND turn = $2 AND role = 'assistant')`,
+    [sessionId, turn, toJsonb({ suggestions })],
+  );
+}
+
 /** Without a `turn`, the first message starts a new one. Returns the turn. */
 async function append(
   db: ChatDb,

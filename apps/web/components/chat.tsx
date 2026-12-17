@@ -34,6 +34,8 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
   const [sidebar, setSidebar] = useState<'auto' | 'open' | 'closed'>('auto');
 
   const activeRun = useRef<AbortController | null>(null);
+  /** A run that has answered, but may still send suggestions. */
+  const answeredRun = useRef<AbortController | null>(null);
   const activeLoad = useRef<AbortController | null>(null);
   /** The chat on screen, for event handlers that must not see an old `chatId`. */
   const openChatId = useRef(initialChatId);
@@ -55,6 +57,7 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
   /** Shows a saved chat, or an empty new one. Stops whatever the current chat is doing. */
   const show = useCallback(async (id: string | null) => {
     activeRun.current?.abort();
+    answeredRun.current?.abort();
     activeLoad.current?.abort();
     const request = new AbortController();
     activeLoad.current = request;
@@ -110,6 +113,7 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('beforeunload', onBeforeUnload);
       activeRun.current?.abort();
+      answeredRun.current?.abort();
       activeLoad.current?.abort();
     };
     // Only the first ID matters. Later ones come from popstate and navigate().
@@ -120,6 +124,8 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
     const last = turns.at(-1);
     const element = mainRef.current?.querySelector('.turn:last-of-type');
     if (!last || !element) return;
+    // The user may be reading by the time suggestions arrive. A saved turn has no timing.
+    if (last.timing && last.events.at(-1)?.type === 'suggestions') return;
     element.scrollIntoView({ block: findAnswer(last) === undefined ? 'end' : 'start' });
   }, [turns]);
 
@@ -139,6 +145,7 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
     const question = text.trim();
     if (!question || running || load.status !== 'ready') return;
 
+    answeredRun.current?.abort();
     const run = new AbortController();
     activeRun.current = run;
     const id = nextTurnId.current++;
@@ -146,12 +153,14 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
     const update = (change: (turn: Turn) => Turn) =>
       setTurns((all) => all.map((turn) => (turn.id === id ? change(turn) : turn)));
 
-    setDraft('');
+    // A clicked question must not delete what the user was typing.
+    setDraft((current) => (current === text ? '' : current));
     setTurns((all) => [
       ...all,
       { id, question, events: [], status: 'running', timing: { startedAt, times: [] } },
     ]);
 
+    let answered = false;
     try {
       let finished = false;
       const options = { sessionId: chatId ?? undefined, signal: run.signal };
@@ -170,16 +179,25 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
           }
           void refreshSessions();
         }
+        if (event.type === 'final_answer') {
+          // The chat is free again. Only suggestions can still follow.
+          answered = true;
+          activeRun.current = null;
+          answeredRun.current = run;
+          void refreshSessions();
+        }
         update((turn) => ({
           ...turn,
+          status: answered ? 'done' : turn.status,
           events: [...turn.events, event],
           timing: { startedAt, times: [...(turn.timing?.times ?? []), time] },
         }));
       }
       run.signal.throwIfAborted();
       if (!finished) throw new Error('The connection closed before an answer arrived.');
-      update((turn) => ({ ...turn, status: 'done' }));
+      if (!answered) update((turn) => ({ ...turn, status: 'done' }));
     } catch (error) {
+      if (answered) return; // only the suggestions are missing
       if (run.signal.aborted) {
         update((turn) => ({ ...turn, status: 'stopped' }));
       } else {
@@ -187,6 +205,7 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
         update((turn) => ({ ...turn, status: 'done', failure }));
       }
     }
+    if (answered) return;
     if (activeRun.current === run) activeRun.current = null;
     void refreshSessions();
   }
@@ -282,8 +301,12 @@ export function Chat({ initialChatId }: { initialChatId: string | null }) {
                 </ul>
               </section>
             )}
-            {turns.map((turn) => (
-              <TurnView key={turn.id} turn={turn} />
+            {turns.map((turn, index) => (
+              <TurnView
+                key={turn.id}
+                turn={turn}
+                onSuggestion={index === turns.length - 1 ? ask : undefined}
+              />
             ))}
           </div>
         </main>

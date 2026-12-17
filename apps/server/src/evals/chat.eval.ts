@@ -36,10 +36,14 @@ const figureTool: AgentTool = {
 };
 
 interface ModelRequest {
+  tools?: unknown;
   messages: { role: string; content?: unknown }[];
 }
 type Reply = (signal: AbortSignal) => Promise<object>;
 const create = vi.fn<(request: ModelRequest, options: { signal: AbortSignal }) => Promise<object>>();
+
+/** Calls for suggested questions, which have no tools. By default they suggest nothing. */
+const suggest = vi.fn<(request: ModelRequest) => Promise<string>>();
 
 /** Queues model replies. */
 function script(...replies: Reply[]) {
@@ -89,13 +93,18 @@ async function getJson(path: string) {
 beforeAll(async () => {
   pglite = new PGlite();
   await migrate(pglite);
-  const client = { chat: { completions: { create } } } as unknown as OpenAI;
+  const complete = async (request: ModelRequest, options: { signal: AbortSignal }) =>
+    request.tools
+      ? create(request, options)
+      : { choices: [{ message: { role: 'assistant', content: await suggest(request) } }] };
+  const client = { chat: { completions: { create: complete } } } as unknown as OpenAI;
   server = createApp({ client, model: 'scripted', provider: 'test', db, tools: [figureTool] }).listen(0);
   await once(server, 'listening');
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }, 60_000);
 
 beforeEach(() => {
+  suggest.mockResolvedValue('');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -103,6 +112,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   create.mockReset();
+  suggest.mockReset();
   failQuery = undefined;
   figure = 42;
 });
@@ -314,6 +324,72 @@ describe('chat API', () => {
     expect(events.slice(1)).toMatchObject([
       { type: 'final_answer', content: 'Unsaved.' },
       { type: 'error', code: 'STORAGE_ERROR' },
+    ]);
+    expect(suggest).not.toHaveBeenCalled();
+  });
+});
+
+describe('suggested questions', () => {
+  it('come after the answer, and are shown when the chat is reopened', async () => {
+    script(callsTool, says('The figure is 42.'));
+    suggest.mockResolvedValue('Why 42?\nWhat about 43?');
+    const { sessionId, events } = await ask('What is the figure?');
+    expect(events.map(({ type }) => type)).toEqual([
+      'session', 'tool_call', 'tool_result', 'final_answer', 'suggestions',
+    ]);
+    const suggestions = { type: 'suggestions', questions: ['Why 42?', 'What about 43?'] };
+    expect(events.at(-1)).toEqual(suggestions);
+
+    const { body } = await getJson(`/api/sessions/${sessionId}`);
+    expect(body.turns[0].events.at(-1)).toEqual(suggestions);
+    expect(body.turns[0].events.at(-2)).toMatchObject({ type: 'final_answer' });
+  });
+
+  it('know the earlier questions, but are never sent to the agent', async () => {
+    script(says('One.'), says('Two.'));
+    suggest.mockResolvedValue('Secret suggestion?');
+    const { sessionId } = await ask('First question', undefined);
+    await ask('Second question', sessionId);
+    expect(JSON.stringify(suggest.mock.calls[1])).toContain('First question');
+    expect(JSON.stringify(create.mock.calls[1]![0].messages)).not.toContain('Secret suggestion');
+  });
+
+  it('are left out when the call fails, without an error for the user', async () => {
+    script(says('Fine.'));
+    suggest.mockRejectedValue(new Error('provider down'));
+    const { sessionId, events } = await ask('Hi');
+    expect(events.map(({ type }) => type)).toEqual(['session', 'final_answer']);
+    const { body } = await getJson(`/api/sessions/${sessionId}`);
+    expect(body.turns[0].events).toEqual([{ type: 'final_answer', step: 1, content: 'Fine.' }]);
+  });
+
+  it('are not requested when the run fails', async () => {
+    script(async () => {
+      throw new Error('provider down');
+    });
+    await ask('Hi');
+    expect(suggest).not.toHaveBeenCalled();
+  });
+
+  it('do not hold up the answer or the next question', async () => {
+    script(says('Quick.'), says('Next answer.'));
+    let release!: (text: string) => void;
+    suggest.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    const response = await post({ message: 'Hi' });
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    while (!text.includes('event: final_answer')) text += (await reader.read()).value;
+    const sessionId = /"sessionId":"([^"]+)"/.exec(text)![1]!;
+
+    const next = await ask('Next', sessionId);
+    expect(next.events.at(-1)).toMatchObject({ content: 'Next answer.' });
+    release('Late one?');
+    while (!text.includes('event: suggestions')) text += (await reader.read()).value;
+    await reader.read(); // the stream ends after saving
+    const { body } = await getJson(`/api/sessions/${sessionId}`);
+    expect(body.turns.map(({ events }: any) => events.map(({ type }: any) => type))).toEqual([
+      ['final_answer', 'suggestions'],
+      ['final_answer'],
     ]);
   });
 });

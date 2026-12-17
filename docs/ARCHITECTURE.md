@@ -209,6 +209,12 @@ The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source
 - `GET /api/sessions` returns the 50 most recently updated chats.
 - `GET /api/sessions/:id` returns one chat as turns, with the same events as the live stream.
 
+**Suggested questions** (Decided)
+- After the answer is saved and sent, a second short model call writes up to 3 questions to ask next. They arrive as the `suggestions` event and are saved next to the answer.
+- It gets the tool descriptions, the last 5 questions and the answer, and replies in plain text, which every provider supports. Code removes unusable lines, repeats and questions already asked.
+- If it fails or takes more than 30 seconds, there are no suggestions, and the answer is not affected.
+- Only the prompt limits them to what the tools can answer. The agent does not see them unless the user clicks one, which sends it as the next question.
+
 ## 6. Metrics and scoring
 
 | Metric | Definition | Status |

@@ -62,6 +62,7 @@ describe('toSteps', () => {
       { type: 'session', sessionId: 's', title: 't' },
       { type: 'thought', step: 1, content: 'Checking' },
       { type: 'final_answer', step: 2, content: 'Done' },
+      { type: 'suggestions', questions: ['Next?'] },
     ];
     expect(toSteps(events, { running: false })).toEqual([{ kind: 'thought', content: 'Checking' }]);
   });

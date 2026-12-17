@@ -140,6 +140,24 @@ button:disabled {
   border-color: var(--primary);
 }
 
+.pill {
+  padding: 4px 12px;
+  border-color: var(--line);
+  border-radius: 9999px;
+  background: var(--surface-lowest);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 0.2px;
+  text-align: start;
+}
+
+.pill:hover {
+  background: var(--surface-low);
+  border-color: var(--primary);
+}
+
 .link {
   padding: 0;
   color: var(--primary);
@@ -698,6 +716,13 @@ pre {
 }
 
 /* Answer */
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px; /* with the gap of .reply, 24px below the answer */
+}
 
 .answer {
   font-size: 16px;
