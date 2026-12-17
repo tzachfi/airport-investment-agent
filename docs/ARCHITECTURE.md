@@ -313,8 +313,8 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 4. Build scoring, with unit tests (done).
 5. Build the typed tools (done).
 6. Build chat persistence (done on the server).
-7. Finish the chat UI: follow-ups, and list and reopen chats (done; cards and charts for results wait for the tools).
-8. Write the design document.
+7. Finish the chat UI: follow-ups, and list and reopen chats (done; results are text and tables, without cards or charts).
+8. Write the design document (done: [DESIGN.md](DESIGN.md)).
 
 ### Acceptance checks
 

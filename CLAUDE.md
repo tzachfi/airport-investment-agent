@@ -8,6 +8,8 @@ The goal is a chat agent that helps investment analysts find US airports where r
 
 The infrastructure exists: the agent loop, SSE server, tool registry, saved chats, the chat UI, the database and the ingest script. All tools in section 4 are built.
 
+[docs/DESIGN.md](docs/DESIGN.md) is the one-page summary for reviewers. Update it when the scoring, the tradeoffs or the use of AI change.
+
 The stack is decided: TypeScript throughout, Express and the `openai` SDK for the backend, Next.js for the UI.
 
 ## Commands
