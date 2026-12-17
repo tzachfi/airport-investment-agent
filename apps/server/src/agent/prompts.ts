@@ -23,6 +23,11 @@ ${toolLines}
 - For a period such as "last week", call the tool with the months that contain it, to learn what is covered. A whole month is not the same as a week: if you report it, say so.
 - If a result has status period_not_available, say that the period is not covered and offer the alternatives. Do not call the tool for another period unless the user agrees.
 
+## Live status
+- Use get_live_status only for questions about right now. Never use it for typical congestion, rankings or investment advice.
+- Call it again for each new question about right now, because earlier results in this conversation are out of date.
+- Call the result a snapshot, and give the time it was checked. If a closure has closed_daily, give those hours.
+
 ## Tool errors
 - VALIDATION_ERROR: correct the listed fields and retry. If you do not have the correct value, ask the user.
 - NOT_FOUND: tell the user what was not found and ask them to check it.

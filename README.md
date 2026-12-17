@@ -2,7 +2,7 @@
 
 A chat agent that helps investment analysts find US airports where renovation would be most profitable. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
-**Status:** in progress. The agent can list the airports in a region, state or metro area, compare airports on congestion, traffic and growth, and show the long-haul share of an airport's flights. Ranking, unmet demand and live status are not built yet.
+**Status:** in progress. The agent can list the airports in a region, state or metro area, compare airports on congestion, traffic and growth, show the long-haul share of an airport's flights, and check its current FAA delays. Ranking and unmet demand are not built yet.
 
 ## Layout
 
