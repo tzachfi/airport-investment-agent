@@ -27,7 +27,7 @@ npm run dev
 
 Then open http://localhost:3001.
 
-Chats are saved in the database. The agent does not use the airport data yet. To load it:
+Chats are saved in the database and can be reopened from the sidebar. The agent does not use the airport data yet. To load it:
 
 ```bash
 npm run ingest

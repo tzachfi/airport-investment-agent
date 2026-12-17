@@ -1,21 +1,19 @@
 import type { AgentEvent } from '@server/agent/types';
+import { errorMessage } from './sessions';
 
-/** Sends one question and yields each agent event as it arrives. */
+/** Sends one question and yields each agent event as it arrives. Without a `sessionId` it starts a new chat. */
 export async function* streamAgent(
   message: string,
-  signal: AbortSignal,
+  { sessionId, signal }: { sessionId?: string; signal: AbortSignal },
 ): AsyncGenerator<AgentEvent> {
   const response = await fetch('/api/agent/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, sessionId }),
     signal,
   });
 
-  if (!response.ok || !response.body) {
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? `Request failed (${response.status}).`);
-  }
+  if (!response.ok || !response.body) throw new Error(await errorMessage(response));
   yield* parseEvents(response.body);
 }
 
