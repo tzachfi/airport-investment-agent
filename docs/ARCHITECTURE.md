@@ -75,7 +75,7 @@ flowchart LR
 | `compare_airports(codes, metrics, from?, to?)` (built) | How does congestion compare between LA and Santa Ana? | `segment_month`, `delay_month` |
 | `get_route_mix(code, long_haul_miles?, from?, to?)` (built) | What percentage of Anchorage flights are long haul? | `segment_month` |
 | `estimate_unmet_demand(code)` | What is the unmet demand at SFO, and why? | `airport_year_metrics`, `demand_year`, `capacity_constraint` |
-| `get_live_status(code)` | Is SFO delayed right now? | FAA live status API |
+| `get_live_status(code)` (built) | Is SFO delayed right now? | FAA live status API |
 
 **Behavior**
 - For regional questions the agent calls `find_airports` first, then passes the codes to `rank_airports`.
@@ -105,9 +105,12 @@ flowchart LR
 - The historical tools take optional `from` and `to` months. The default is the latest 12 months that all needed sources cover.
 - Coverage is checked against the loaded months, and ends at the first gap. A requested period that is not fully covered returns `period_not_available` and no figures.
 
-**`get_live_status`**
+**`get_live_status`** (Decided)
 - Description for the LLM: "Current delays, ground stops and closures at an airport. Use only for questions about conditions right now. Do not use for rankings, investment scoring or typical congestion."
-- Cache for a few minutes and use a short timeout.
+- Reads the JSON feed behind the FAA's own status page. One request covers all airports, so it is cached for 2 minutes. The timeout is 5 seconds. Failures are not cached, and old data is never used in place of current data.
+- The FAA does not document this feed. The fields are checked, and a change gives `unavailable`, never "no delays".
+- Code decides whether a closure applies now: "DLY 0730-1415" means only at those hours, in UTC. If it cannot read the text, `active_now` is null and the agent quotes the text.
+- A notice that only bars some flights, such as private aircraft at LAX, is listed under `notices` and does not count as a closure.
 - If the airport is not in the feed, return "no active FAA delays reported", not "not congested".
 - If the FAA is unreachable, return `status: "unavailable"`.
 
@@ -238,14 +241,14 @@ A larger terminal does not fix a runway or regulatory limit, so the answer must 
 
 ## 7. Data sources
 
-The first three are verified: `ingest` downloads them and the loaded totals were checked. The others have **not been built on yet**.
+The first three are verified: `ingest` downloads them and the loaded totals were checked. The open data API is only used for that check. Live status is read by `get_live_status`.
 
 | Need | Source | Access |
 |---|---|---|
 | Route-level traffic, seats, distance | BTS T-100 Segment: Data Bank 28DS (domestic) and 28IS (international) | Zip per 12 months, linked from [bts.gov](https://www.bts.gov/airline-data-downloads) |
 | Historical delays | BTS Airline Service Quality Performance 234 (on-time data) | Zip per month, one line per flight, same page |
 | Demand history and forecast | FAA Terminal Area Forecast | Zip of XLSX files, [taf.faa.gov](https://taf.faa.gov/) |
-| Live status | `https://nasstatus.faa.gov/api/airport-status-information` | XML API |
+| Live status | `https://nasstatus.faa.gov/api/airport-events` | JSON, no key, undocumented. The XML feed at `airport-status-information` lists notices as closures and leaves out the year. |
 | Monthly totals by origin airport, to cross-check | BTS open data, `r495-tyji` | Socrata API, data.bts.gov |
 
 TranStats has the same BTS data, but it dropped every connection when tried in December 2026.

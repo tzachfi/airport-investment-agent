@@ -17,9 +17,9 @@ export interface ToolError {
 
 export interface ToolSource {
   name: string;
-  /** Last month covered, as YYYY-MM. Not the date it was fetched. */
+  /** Last month covered, as YYYY-MM. Not the date it was fetched. Live data has a time in UTC. */
   data_through: string;
-  /** YYYY-MM-DD */
+  /** YYYY-MM-DD, or a time in UTC for live data. */
   fetched_at: string;
 }
 
