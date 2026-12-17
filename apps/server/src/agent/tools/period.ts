@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { queryRows, type Db } from '../../ingest/db.js';
 import type { ToolResult, ToolSource } from '../types.js';
 
@@ -5,6 +6,22 @@ import type { ToolResult, ToolSource } from '../types.js';
 export interface Period {
   from: string;
   to: string;
+}
+
+const month = z.string().regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])$/, 'Must be a month as YYYY-MM');
+
+/** Optional month range for a tool's schema. Use it with `.superRefine(checkPeriod)`. */
+export const periodFields = {
+  from: month.optional().describe('First month, as YYYY-MM. Leave out for the latest 12 months.'),
+  to: month.optional().describe('Last month, as YYYY-MM. Required with from.'),
+};
+
+export function checkPeriod({ from, to }: Partial<Period>, context: z.RefinementCtx): void {
+  if ((from === undefined) !== (to === undefined)) {
+    context.addIssue({ code: 'custom', message: 'Set both from and to, or neither.' });
+  } else if (from && to && from > to) {
+    context.addIssue({ code: 'custom', message: 'from must not be after to.' });
+  }
 }
 
 const SOURCES = {

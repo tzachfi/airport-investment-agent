@@ -1,9 +1,19 @@
 import { z } from 'zod';
 import { queryRows, type Db } from '../../ingest/db.js';
 import type { AgentTool } from '../types.js';
+import { IS_PASSENGER_FLIGHT, ratio, round1, toPercent } from './figures.js';
 import { PEER_MINIMUM_PASSENGERS, peerCodes, percentile } from './peers.js';
-import { countMonths, covers, resolvePeriod, shiftMonths, toDates, type Period } from './period.js';
-import { withPostalState, type PlacedAirport } from './places.js';
+import {
+  checkPeriod,
+  countMonths,
+  covers,
+  periodFields,
+  resolvePeriod,
+  shiftMonths,
+  toDates,
+  type Period,
+} from './period.js';
+import { airportCode, findUsAirports } from './places.js';
 
 const METRICS = ['congestion', 'traffic', 'growth'] as const;
 type Metric = (typeof METRICS)[number];
@@ -12,12 +22,10 @@ const GROWTH_YEARS = [3, 5] as const;
 /** Passenger numbers in these months were far below normal. */
 const COVID: Period = { from: '2020-03', to: '2021-12' };
 
-const month = z.string().regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])$/, 'Must be a month as YYYY-MM');
-
 const input = z
   .object({
     codes: z
-      .array(z.string().regex(/^[A-Z0-9]{3}$/, 'Must be a 3-letter IATA code, e.g. LAX'))
+      .array(airportCode)
       .min(2)
       .max(10)
       .refine((codes) => new Set(codes).size === codes.length, 'Codes must be different.')
@@ -31,16 +39,10 @@ const input = z
           'traffic: passengers, seats and departures. ' +
           'growth: passenger growth per year over 3 and 5 years.',
       ),
-    from: month.optional().describe('First month, as YYYY-MM. Leave out for the latest 12 months.'),
-    to: month.optional().describe('Last month, as YYYY-MM. Required with from.'),
+    ...periodFields,
   })
   .strict()
-  .refine((value) => (value.from === undefined) === (value.to === undefined), {
-    message: 'Set both from and to, or neither.',
-  })
-  .refine((value) => !value.from || !value.to || value.from <= value.to, {
-    message: 'from must not be after to.',
-  });
+  .superRefine(checkPeriod);
 
 type Input = z.infer<typeof input>;
 
@@ -79,25 +81,9 @@ export function compareAirportsTool(db: Db): AgentTool<Input> {
     async execute({ codes, metrics: requestedMetrics, from, to }) {
       const metrics = METRICS.filter((metric) => requestedMetrics.includes(metric));
 
-      const airports = (
-        await queryRows<PlacedAirport>(
-          db,
-          `SELECT iata, name, state, metro_area FROM aviation.airport
-           WHERE iata = ANY($1::text[]) AND country = 'United States'`,
-          [codes],
-        )
-      ).map(withPostalState);
-      const unknown = codes.filter((code) => !airports.some((airport) => airport.iata === code));
-      if (unknown.length > 0) {
-        return {
-          ok: false,
-          error: {
-            code: 'NOT_FOUND',
-            message: `Not a US airport in our data: ${unknown.join(', ')}.`,
-            hint: 'Check the codes, or use find_airports to look them up.',
-          },
-        };
-      }
+      const found = await findUsAirports(db, codes);
+      if (!found.ok) return found;
+      const { airports } = found;
 
       const congestion = metrics.includes('congestion');
       const resolved = await resolvePeriod(
@@ -206,7 +192,6 @@ async function trafficTotals(
 ): Promise<Map<string, Traffic>> {
   const rows = await queryRows<Traffic & { iata: string }>(
     db,
-    // Some passenger aircraft fly all-cargo services, so both checks are needed.
     `SELECT origin AS iata,
             sum(passengers)::float8 AS passengers,
             sum(seats)::float8 AS seats,
@@ -214,7 +199,7 @@ async function trafficTotals(
               AS passenger_departures,
             coalesce(sum(departures_performed) FILTER (WHERE NOT is_passenger), 0)::float8
               AS cargo_departures
-     FROM (SELECT *, cabin_type <> 2 AND service_class IN ('F', 'L') AS is_passenger
+     FROM (SELECT *, ${IS_PASSENGER_FLIGHT} AS is_passenger
            FROM aviation.segment_month
            WHERE month BETWEEN $1::date AND $2::date AND origin = ANY($3::text[])) s
      GROUP BY origin`,
@@ -319,16 +304,4 @@ function assumptionsFor(metrics: readonly Metric[]): string[] {
     assumptions.push('Growth is the average per year, compared with the same months 3 and 5 years earlier.');
   }
   return assumptions;
-}
-
-function ratio(part: number | null | undefined, whole: number | undefined): number | null {
-  return part === null || part === undefined || !whole ? null : part / whole;
-}
-
-function toPercent(share: number | null): number | null {
-  return share === null ? null : round1(share * 100);
-}
-
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
 }
