@@ -151,12 +151,20 @@ The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source
 
 | Table | Columns |
 |---|---|
-| `chat_session` | `id` (random UUID), `title`, `created_at`, `updated_at` |
-| `chat_message` | `id`, `session_id`, `seq`, `role` (`user`, `assistant` or `tool`), `content` (JSONB), `created_at` |
+| `chat_session` | `id` (random UUID), `title`, `next_seq`, `created_at`, `updated_at` |
+| `chat_message` | `id`, `session_id`, `seq`, `turn` (`seq` of its question), `role` (`user`, `assistant` or `tool`), `content` (JSONB), `created_at` |
 
 - Save tool calls and tool results, not only text. A reopened chat must show the original figures, even after a data refresh.
-- Store everything, but send the LLM only recent messages in full. For older turns, drop bulky tool results.
-- No user accounts in this version. Anyone with a session link can open that chat, so list this as a scope limit.
+- Save each assistant message exactly as the provider returned it, with the provider (base URL host and path) and model name. Send it back unchanged to the same provider and model, except for an empty `tool_calls`, and with only the standard fields to a different one. Before saving any text, remove NUL characters and replace broken UTF-16, which `jsonb` rejects. Do not send the raw message to the UI.
+- Store everything, but send the LLM only the last 20 turns: the latest 3 in full, the others as question and final answer. Drop tool calls and their results together, because providers reject one without the other.
+- Save the question before the run, and the answer with its tool messages after it completes. A failed or stopped run keeps only the question, which is shown in the chat but not sent to the LLM again.
+- Requests to one chat may overlap. Each answer is saved with its question's `turn`, and chats are read in `turn`, `seq` order. Send `final_answer` only after trying to save it, so an immediate follow-up has it in its history.
+- No user accounts in this version. The server lists all chats, so anyone who can reach it can open every chat. List this as a scope limit.
+
+**Endpoints**
+- `POST /api/agent/stream` takes `message` and an optional `sessionId`. Without one it creates a chat. The first SSE event, `session`, gives the ID.
+- `GET /api/sessions` returns the 50 most recently updated chats.
+- `GET /api/sessions/:id` returns one chat as turns, with the same events as the live stream.
 
 ## 6. Metrics and scoring
 
@@ -251,8 +259,8 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 3. Answer all four sample questions with plain SQL before writing agent code.
 4. Build scoring, with unit tests.
 5. Build the typed tools.
-6. Build chat persistence (the agent loop is done).
-7. Finish the chat UI (the basic version with SSE is done).
+6. Build chat persistence (done on the server).
+7. Finish the chat UI: send `sessionId`, and list and reopen chats (the basic version with SSE is done).
 8. Write the design document.
 
 ### Acceptance checks

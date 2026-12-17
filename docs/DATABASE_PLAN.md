@@ -192,8 +192,17 @@ CREATE TABLE chat.chat_message (
 | Role | `content` |
 |---|---|
 | `user` | `{ text }` |
-| `assistant` | `{ text, toolCalls: [{ id, tool, args }] }` |
+| `assistant` | `{ provider, model, message }`, where `message` is exactly what the provider returned |
 | `tool` | `{ toolCallId, tool, result }`, the full original result |
+
+`message` is saved whole because providers add their own fields. Gemini puts a `thought_signature` in `extra_content`, and returns a 400 if a tool result is sent back without it. The types and the conversion back to model messages are in `apps/server/src/agent/history.ts`.
+
+`005_chat_turns.sql` later added two columns, so that overlapping requests to one chat stay apart:
+
+| Column | Purpose |
+|---|---|
+| `chat_session.next_seq` | The next free `seq`. Taking it locks the session row, so simultaneous writers get separate numbers. |
+| `chat_message.turn` | `seq` of the question the message belongs to. Chats are read in `turn`, `seq` order. |
 
 ### What differs from ARCHITECTURE.md section 5
 
@@ -223,7 +232,7 @@ CREATE TABLE chat.chat_message (
 | File | Change |
 |---|---|
 | `db/migrations/*.sql` | The three files above. Kept outside `src` because `tsc` does not copy SQL. |
-| `src/db/client.ts` | `createPool(url)`. Returns `date` as a `YYYY-MM-DD` string, avoiding timezone shifts, and `bigint`/`numeric` as numbers. |
+| `src/db/client.ts` | `createPool(url, timeouts)`. The server sets timeouts, ingest does not. Returns `date` as a `YYYY-MM-DD` string, avoiding timezone shifts, and `bigint`/`numeric` as numbers. |
 | `src/db/migrate.ts` | Applies pending files in name order, one transaction each, recorded in `public.schema_migration`. Takes an advisory lock and exits non-zero on failure. Uses `fileURLToPath`, because the project path contains spaces. |
 | `docker-compose.yml` | Add `db` (`postgres:17-alpine`, named volume, health check, published on `127.0.0.1` only) and a one-shot `migrate` service. `agent` waits for `migrate` to succeed. |
 | `Dockerfile` | Copy `db/` into the final image. |

@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { runAgentLoop } from '../agent/loop.js';
+import { runAgentLoop, type RunAgentOptions } from '../agent/loop.js';
 import { toOpenAITool } from '../agent/tools/registry.js';
 import type { AgentEvent, AgentTool } from '../agent/types.js';
 
@@ -30,7 +30,7 @@ interface ScriptedTurn {
 /** Replays scripted model turns through the real loop. No network, no API key. */
 async function runScripted(
   turns: ScriptedTurn[],
-  overrides: { tools?: AgentTool[]; maxSteps?: number } = {},
+  overrides: Partial<Pick<RunAgentOptions, 'tools' | 'maxSteps' | 'history'>> = {},
 ) {
   let turnIndex = 0;
   const create = vi.fn(async (..._args: unknown[]) => {
@@ -62,6 +62,7 @@ async function runScripted(
   const result = await runAgentLoop({
     client: { chat: { completions: { create } } } as unknown as OpenAI,
     model: 'scripted',
+    provider: 'test',
     userMessage: 'test',
     onEvent: (event) => events.push(event),
     tools: [echoTool],
@@ -149,6 +150,34 @@ describe('agent loop', () => {
     expect(codes).toEqual(['VALIDATION_ERROR', 'UNKNOWN_TOOL', 'VALIDATION_ERROR', 'TOOL_ERROR']);
     expect(JSON.stringify(events)).not.toContain('db password leaked');
     expect(result.status).toBe('completed');
+  });
+
+  it('puts history before the question and returns only the new messages', async () => {
+    const history = [
+      { role: 'user' as const, content: 'earlier question' },
+      { role: 'assistant' as const, content: 'earlier answer' },
+    ];
+    const { result } = await runScripted(
+      [{ calls: [{ name: 'echo_code', args: { code: 'ABC' } }] }, { content: 'done' }],
+      { history },
+    );
+
+    expect(result.messages.map((message) => message.role)).toEqual([
+      'system', 'user', 'assistant', 'user', 'assistant', 'tool', 'assistant',
+    ]);
+    expect(result.messages.slice(1, 3)).toEqual(history);
+    expect(result.newMessages).toMatchObject([
+      { role: 'assistant', content: { provider: 'test', model: 'scripted', message: { tool_calls: [{}] } } },
+      {
+        role: 'tool',
+        content: {
+          toolCallId: 'call_1_0',
+          tool: 'echo_code',
+          result: { ok: true, data: { code: 'ABC' } },
+        },
+      },
+      { role: 'assistant', content: { provider: 'test', model: 'scripted', message: { content: 'done' } } },
+    ]);
   });
 
   it('stops at the step limit', async () => {

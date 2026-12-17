@@ -1,10 +1,9 @@
 import type OpenAI from 'openai';
-import type {
-  ChatCompletionMessageParam,
-  ChatCompletionMessageToolCall,
-} from 'openai/resources/chat/completions';
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import type { ZodError } from 'zod';
+import type { SavedMessage } from './history.js';
 import { buildSystemPrompt } from './prompts.js';
+import { parseToolCall, type ParsedCall } from './tool-calls.js';
 import { toOpenAITool, tools as defaultTools } from './tools/registry.js';
 import type {
   AgentErrorCode,
@@ -19,7 +18,11 @@ export const DEFAULT_MAX_STEPS = 6;
 export interface RunAgentOptions {
   client: OpenAI;
   model: string;
+  /** Saved with each reply, because only the same provider accepts all of its fields back. */
+  provider: string;
   userMessage: string;
+  /** Earlier messages of the same chat, oldest first. */
+  history?: readonly ChatCompletionMessageParam[];
   onEvent: (event: AgentEvent) => void;
   tools?: readonly AgentTool[];
   maxSteps?: number;
@@ -33,6 +36,8 @@ export interface AgentRunResult {
   usage: TokenUsage;
   /** Full transcript, including tool calls and results. */
   messages: ChatCompletionMessageParam[];
+  /** What this run added after the question, ready to save. Only valid to resend if completed. */
+  newMessages: SavedMessage[];
 }
 
 type PreparedCall =
@@ -56,7 +61,7 @@ export function formatValidationError(toolName: string, error: ZodError): ToolRe
 }
 
 export async function runAgentLoop(options: RunAgentOptions): Promise<AgentRunResult> {
-  const { client, model, userMessage, onEvent, signal } = options;
+  const { client, model, provider, userMessage, onEvent, signal } = options;
   const tools = options.tools ?? defaultTools;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
 
@@ -64,14 +69,17 @@ export async function runAgentLoop(options: RunAgentOptions): Promise<AgentRunRe
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const messages: ChatCompletionMessageParam[] = [
     { role: 'system', content: buildSystemPrompt(tools) },
+    ...(options.history ?? []),
     { role: 'user', content: userMessage },
   ];
+  const newMessages: SavedMessage[] = [];
 
   const finish = (status: AgentRunResult['status'], steps: number): AgentRunResult => ({
     status,
     steps,
     usage,
     messages,
+    newMessages,
   });
 
   const fail = (steps: number, code: AgentErrorCode, message: string): AgentRunResult => {
@@ -103,6 +111,7 @@ export async function runAgentLoop(options: RunAgentOptions): Promise<AgentRunRe
     const message = completion.choices[0]?.message;
     if (!message) return fail(step, 'EMPTY_RESPONSE', 'The language model returned no response.');
     messages.push(message);
+    newMessages.push({ role: 'assistant', content: { provider, model, message } });
 
     const toolCalls = message.tool_calls ?? [];
     if (toolCalls.length === 0) {
@@ -117,17 +126,17 @@ export async function runAgentLoop(options: RunAgentOptions): Promise<AgentRunRe
     for (const call of toolCalls) {
       if (signal?.aborted) return finish('aborted', step);
 
-      const { name, rawArgs } = readCall(call);
-      const args = parseJson(rawArgs);
+      const parsed = parseToolCall(call);
+      const { name } = parsed;
       onEvent({
         type: 'tool_call',
         step,
         toolCallId: call.id,
         tool: name,
-        args: args.ok ? args.value : rawArgs,
+        args: parsed.args,
       });
 
-      const prepared = prepareCall(tools, name, args);
+      const prepared = prepareCall(tools, parsed);
 
       const result = prepared.ok
         ? await executeTool(prepared.tool, prepared.input)
@@ -135,6 +144,7 @@ export async function runAgentLoop(options: RunAgentOptions): Promise<AgentRunRe
 
       onEvent({ type: 'tool_result', step, toolCallId: call.id, tool: name, result });
       messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+      newMessages.push({ role: 'tool', content: { toolCallId: call.id, tool: name, result } });
     }
   }
 
@@ -145,24 +155,8 @@ export async function runAgentLoop(options: RunAgentOptions): Promise<AgentRunRe
   );
 }
 
-function readCall(call: ChatCompletionMessageToolCall): { name: string; rawArgs: string } {
-  // Some OpenAI-compatible providers omit `type`, so treat function calls as the default.
-  return call.type === 'custom'
-    ? { name: call.custom.name, rawArgs: call.custom.input }
-    : { name: call.function.name, rawArgs: call.function.arguments };
-}
-
-type ParsedJson = { ok: true; value: unknown } | { ok: false };
-
-function parseJson(raw: string): ParsedJson {
-  try {
-    return { ok: true, value: JSON.parse(raw) };
-  } catch {
-    return { ok: false };
-  }
-}
-
-function prepareCall(tools: readonly AgentTool[], name: string, args: ParsedJson): PreparedCall {
+function prepareCall(tools: readonly AgentTool[], call: ParsedCall): PreparedCall {
+  const { name } = call;
   const tool = tools.find((candidate) => candidate.name === name);
   if (!tool) {
     return {
@@ -178,7 +172,7 @@ function prepareCall(tools: readonly AgentTool[], name: string, args: ParsedJson
     };
   }
 
-  if (!args.ok) {
+  if (!call.validJson) {
     return {
       ok: false,
       result: {
@@ -192,7 +186,7 @@ function prepareCall(tools: readonly AgentTool[], name: string, args: ParsedJson
     };
   }
 
-  const parsed = tool.schema.safeParse(args.value);
+  const parsed = tool.schema.safeParse(call.args);
   return parsed.success
     ? { ok: true, tool, input: parsed.data }
     : { ok: false, result: formatValidationError(name, parsed.error) };

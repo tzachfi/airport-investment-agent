@@ -2,7 +2,7 @@
 
 A chat agent that helps investment analysts find US airports where renovation would be most profitable. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
-**Status:** only the infrastructure exists (agent loop, SSE server, tool registry, chat UI, database, ingest script). No airport tools are connected yet, so it cannot answer airport questions.
+**Status:** only the infrastructure exists (agent loop, SSE server, tool registry, saved chats, chat UI, database, ingest script). No airport tools are connected yet, so it cannot answer airport questions.
 
 ## Layout
 
@@ -20,16 +20,16 @@ Requires Node.js 22 or later.
 ```bash
 npm install
 cp .env.example .env    # then set OPENAI_API_KEY
+npm run db:up           # requires Docker
+npm run db:migrate
 npm run dev
 ```
 
 Then open http://localhost:3001.
 
-The app does not use the database yet. To create and fill it (requires Docker):
+Chats are saved in the database. The agent does not use the airport data yet. To load it:
 
 ```bash
-npm run db:up
-npm run db:migrate
 npm run ingest
 ```
 
@@ -43,7 +43,7 @@ These go in `.env` at the repository root:
 | `OPENAI_BASE_URL` | no       | `https://api.openai.com/v1` |
 | `OPENAI_MODEL`    | no       | `gpt-4.1-mini`              |
 | `PORT`            | no       | `3000`                      |
-| `DATABASE_URL`    | for `db:migrate` |                     |
+| `DATABASE_URL`    | yes      |                             |
 | `DB_PORT`         | no       | `5432`                      |
 
 If port 5432 is taken, set `DB_PORT` to another port and use the same port in `DATABASE_URL`.
@@ -68,7 +68,9 @@ With Docker: `docker compose up --build`. This also starts the database and appl
 
 ## API
 
-`POST /api/agent/stream` takes `{"message": "..."}` and streams Server-Sent Events: `thought`, `tool_call`, `tool_result`, then `final_answer` or `error`.
+`POST /api/agent/stream` takes `{"message": "...", "sessionId": "..."}` and streams Server-Sent Events: `session`, then `thought`, `tool_call` and `tool_result`, then `final_answer` or `error`. If an answer could not be saved, an `error` follows the `final_answer`.
+
+Leave out `sessionId` to start a new chat. The `session` event contains its ID; send that ID with the next message to ask a follow-up.
 
 ```bash
 curl -N http://localhost:3000/api/agent/stream \
@@ -76,4 +78,9 @@ curl -N http://localhost:3000/api/agent/stream \
   -d '{"message": "What can you help me with?"}'
 ```
 
-The endpoint has no authentication or rate limiting.
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/sessions` | The 50 most recently updated chats |
+| `GET /api/sessions/:id` | One chat with its questions and events |
+
+There is no authentication or rate limiting. Anyone who can reach the server can read every chat.

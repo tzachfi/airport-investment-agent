@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { PGlite, types } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from '../db/migrate.js';
@@ -109,9 +110,33 @@ describe('migrations', () => {
       '002_airport_year_metrics.sql',
       '003_chat.sql',
       '004_real_data_fixes.sql',
+      '005_chat_turns.sql',
     ]);
     expect(await migrate(db)).toEqual([]);
   });
+
+  it('005 assigns turns to chats saved before it', async () => {
+    const old = new PGlite();
+    const apply = async (name: string) =>
+      old.exec(await readFile(new URL(`../../db/migrations/${name}`, import.meta.url), 'utf8'));
+    await apply('003_chat.sql');
+    await old.exec(`
+      INSERT INTO chat.chat_session (title) VALUES ('used'), ('empty');
+      INSERT INTO chat.chat_message (session_id, seq, role, content)
+      SELECT s.id, m.seq, m.role, '{}' FROM chat.chat_session s, (VALUES
+        (0, 'user'), (1, 'assistant'), (2, 'user'), (3, 'user'), (4, 'tool'), (5, 'assistant')
+      ) AS m (seq, role) WHERE s.title = 'used'`);
+    await apply('005_chat_turns.sql');
+
+    const turns = await old.query('SELECT turn FROM chat.chat_message ORDER BY seq');
+    expect(turns.rows.map((row) => (row as { turn: number }).turn)).toEqual([0, 0, 2, 3, 3, 3]);
+    const sessions = await old.query('SELECT title, next_seq FROM chat.chat_session ORDER BY title');
+    expect(sessions.rows).toEqual([
+      { title: 'empty', next_seq: 0 },
+      { title: 'used', next_seq: 6 },
+    ]);
+    await old.close();
+  }, 60_000);
 });
 
 describe('airport', () => {
