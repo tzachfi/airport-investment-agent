@@ -73,7 +73,7 @@ flowchart LR
 | `find_airports(region \| states \| metro)` (built) | Which airports are in New England? | `airport`, `segment_month` |
 | `rank_airports(codes, weights?)` | Which are strong candidates for terminal expansion? | `airport_year_metrics`, `capacity_constraint` |
 | `compare_airports(codes, metrics, from?, to?)` (built) | How does congestion compare between LA and Santa Ana? | `segment_month`, `delay_month` |
-| `get_route_mix(code, long_haul_miles)` | What percentage of Anchorage flights are long haul? | `segment_month` |
+| `get_route_mix(code, long_haul_miles?, from?, to?)` (built) | What percentage of Anchorage flights are long haul? | `segment_month` |
 | `estimate_unmet_demand(code)` | What is the unmet demand at SFO, and why? | `airport_year_metrics`, `demand_year`, `capacity_constraint` |
 | `get_live_status(code)` | Is SFO delayed right now? | FAA live status API |
 
@@ -94,6 +94,12 @@ flowchart LR
 - Takes 2 to 10 codes and one or more of `congestion`, `traffic` and `growth`. Code returns the highest, the lowest and the difference for each figure.
 - Congestion is three separate signals, with no combined score: late share, late share caused by the air traffic system (BTS "NAS"), and load factor. Each has a percentile among US airports with at least 1,000,000 departing passengers in the latest 12 months. That number only defines the reference group, not the minimum for ranking.
 - Growth is annualized against the same months 3 and 5 years earlier, with a warning if those months fall in COVID (March 2020 to December 2021). `airport_year_metrics` is not used, because it only has calendar years.
+
+**`get_route_mix`** (Decided)
+- Takes one airport. Long haul is 3,000 miles or more, unless the user gives another distance (500 to 10,000).
+- The answer is the share of passenger flights. The same figures for cargo flights and for all flights are always included, with a warning when cargo moves the share by 5 points or more, as at Anchorage.
+- Also returns passenger flights per distance band, which do not change with the long-haul distance, and the 5 busiest long-haul passenger routes.
+- To compare airports, the agent calls it once for each. Code does not calculate the difference.
 
 **Periods** (Decided)
 - The historical tools take optional `from` and `to` months. The default is the latest 12 months that all needed sources cover.
@@ -194,10 +200,10 @@ The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source
 |---|---|---|
 | Load factor | sum of passengers / sum of seats; null when seats are 0 | Decided |
 | Late share | arrivals 15+ minutes late / arrivals | Decided |
-| Long-haul share | departures at or above the threshold / all departures | Threshold proposed: 3,000 miles |
+| Long-haul share | passenger departures of 3,000 miles or more / all passenger departures | Decided |
 | Growth | annualized passenger growth; both 3 and 5 years are stored | Window for scoring open |
 
-For long-haul share, exclude cargo flights by default, say so, and report the figure including cargo for Anchorage. A passenger flight has cabin type other than 2 **and** service class F or L, because some passenger aircraft fly all-cargo services.
+For long-haul share, exclude cargo flights by default, say so, and also report the figure including cargo when it differs by 5 points or more, as at Anchorage. A passenger flight has cabin type other than 2 **and** service class F or L, because some passenger aircraft fly all-cargo services.
 
 ### Opportunity score (Proposed, weights are placeholders)
 

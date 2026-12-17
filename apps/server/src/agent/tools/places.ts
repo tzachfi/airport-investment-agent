@@ -1,4 +1,12 @@
-/** Matches place names as people write them against the names BTS uses. */
+/** Finds airports by code, and matches place names as people write them against the BTS names. */
+
+import { z } from 'zod';
+import { queryRows, type Db } from '../../ingest/db.js';
+import type { ToolResult } from '../types.js';
+
+export const airportCode = z
+  .string()
+  .regex(/^[A-Z0-9]{3}$/, 'Must be a 3-letter IATA code, e.g. LAX');
 
 export interface PlacedAirport {
   iata: string;
@@ -43,6 +51,31 @@ export function withPostalState<T extends PlacedAirport>(airport: T): T {
   if (airport.state !== 'TT') return airport;
   const state = PACIFIC_STATES[airport.iata] ?? ownPlace(airport.name)?.state ?? 'TT';
   return { ...airport, state, metro_area: airport.metro_area?.replace(/, TT$/, `, ${state}`) ?? null };
+}
+
+/** Looks up US airports. If any code is not one, gives the error to return from the tool. */
+export async function findUsAirports(
+  db: Db,
+  codes: readonly string[],
+): Promise<{ ok: true; airports: PlacedAirport[] } | Extract<ToolResult, { ok: false }>> {
+  const rows = await queryRows<PlacedAirport>(
+    db,
+    `SELECT iata, name, state, metro_area FROM aviation.airport
+     WHERE iata = ANY($1::text[]) AND country = 'United States'`,
+    [codes],
+  );
+  const unknown = codes.filter((code) => !rows.some((row) => row.iata === code));
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: `Not a US airport in our data: ${unknown.join(', ')}.`,
+        hint: 'Check the codes, or use find_airports to look them up.',
+      },
+    };
+  }
+  return { ok: true, airports: rows.map(withPostalState) };
 }
 
 /**
