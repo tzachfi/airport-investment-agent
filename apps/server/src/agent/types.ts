@@ -36,11 +36,14 @@ export type AgentErrorCode =
   | 'LLM_ERROR'
   | 'EMPTY_RESPONSE'
   | 'MAX_STEPS_EXCEEDED'
+  | 'STORAGE_ERROR'
   | 'INTERNAL_ERROR';
 
 export type AgentEvent =
+  /** Sent first by the API, not by the loop. */
+  | { type: 'session'; sessionId: string; title: string }
   | { type: 'thought'; step: number; content: string }
   | { type: 'tool_call'; step: number; toolCallId: string; tool: string; args: unknown }
   | { type: 'tool_result'; step: number; toolCallId: string; tool: string; result: ToolResult }
-  | { type: 'final_answer'; step: number; content: string; usage: TokenUsage }
+  | { type: 'final_answer'; step: number; content: string; usage?: TokenUsage }
   | { type: 'error'; code: AgentErrorCode; message: string; usage?: TokenUsage };

@@ -60,7 +60,8 @@ function EventView({ event, events }: { event: AgentEvent; events: AgentEvent[] 
           <Markdown remarkPlugins={[remarkGfm]}>{event.content}</Markdown>
         </div>
       );
-    // Results are shown with their call, and errors by TurnView.
+    // Results are shown with their call, and errors by TurnView. The session event is not shown.
+    case 'session':
     case 'tool_result':
     case 'error':
       return null;

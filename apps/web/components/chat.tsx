@@ -125,7 +125,7 @@ export function Chat() {
             </button>
           )}
         </form>
-        {/* Remove once runAgentLoop accepts message history. */}
+        {/* Remove once the UI sends sessionId. The server already supports it. */}
         <p>Each question is answered on its own. The agent does not see earlier messages yet.</p>
       </footer>
     </div>

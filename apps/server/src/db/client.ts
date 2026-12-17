@@ -9,8 +9,15 @@ types.setTypeParser(builtins.DATE, (value) => value);
 types.setTypeParser(builtins.INT8, Number);
 types.setTypeParser(builtins.NUMERIC, Number);
 
-export function createPool(connectionString: string): pg.Pool {
-  const pool = new pg.Pool({ connectionString, types });
+/** In milliseconds. `pg` waits forever by default. */
+export interface PoolTimeouts {
+  /** Also covers waiting for a free connection. */
+  connectionTimeoutMillis?: number;
+  query_timeout?: number;
+}
+
+export function createPool(connectionString: string, timeouts: PoolTimeouts = {}): pg.Pool {
+  const pool = new pg.Pool({ connectionString, types, ...timeouts });
   // Without a listener, losing an idle connection would crash the process.
   pool.on('error', (error) => console.error('Idle database connection failed', error));
   return pool;
