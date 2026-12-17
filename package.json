@@ -18,7 +18,8 @@
     "test": "npm test --workspaces",
     "db:up": "npm run db:up -w apps/server",
     "db:migrate": "npm run db:migrate -w apps/server",
-    "db:reset": "npm run db:reset -w apps/server"
+    "db:reset": "npm run db:reset -w apps/server",
+    "ingest": "npm run ingest -w apps/server --"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"
