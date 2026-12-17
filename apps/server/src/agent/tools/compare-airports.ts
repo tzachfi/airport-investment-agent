@@ -1,7 +1,15 @@
 import { z } from 'zod';
-import { queryRows, type Db } from '../../ingest/db.js';
+import type { Db } from '../../ingest/db.js';
 import type { AgentTool } from '../types.js';
-import { IS_PASSENGER_FLIGHT, ratio, round1, toPercent } from './figures.js';
+import { ratio, round1, toPercent } from './figures.js';
+import {
+  delayTotals,
+  overlapsCovid,
+  trafficTotals,
+  yearlyGrowth,
+  type Delays,
+  type Traffic,
+} from './metrics.js';
 import { PEER_MINIMUM_PASSENGERS, peerCodes, percentile } from './peers.js';
 import {
   checkPeriod,
@@ -10,7 +18,6 @@ import {
   periodFields,
   resolvePeriod,
   shiftMonths,
-  toDates,
   type Period,
 } from './period.js';
 import { airportCode, findUsAirports } from './places.js';
@@ -19,8 +26,6 @@ const METRICS = ['congestion', 'traffic', 'growth'] as const;
 type Metric = (typeof METRICS)[number];
 
 const GROWTH_YEARS = [3, 5] as const;
-/** Passenger numbers in these months were far below normal. */
-const COVID: Period = { from: '2020-03', to: '2021-12' };
 
 const input = z
   .object({
@@ -45,21 +50,6 @@ const input = z
   .superRefine(checkPeriod);
 
 type Input = z.infer<typeof input>;
-
-interface Traffic {
-  passengers: number;
-  seats: number;
-  passenger_departures: number;
-  cargo_departures: number;
-}
-
-interface Delays {
-  months: number;
-  arrivals: number;
-  late: number;
-  /** Null if no cause was recorded. */
-  late_air_traffic: number | null;
-}
 
 interface Ranked {
   value: number | null;
@@ -185,48 +175,6 @@ export function compareAirportsTool(db: Db): AgentTool<Input> {
   };
 }
 
-async function trafficTotals(
-  db: Db,
-  period: Period,
-  codes: readonly string[],
-): Promise<Map<string, Traffic>> {
-  const rows = await queryRows<Traffic & { iata: string }>(
-    db,
-    `SELECT origin AS iata,
-            sum(passengers)::float8 AS passengers,
-            sum(seats)::float8 AS seats,
-            coalesce(sum(departures_performed) FILTER (WHERE is_passenger), 0)::float8
-              AS passenger_departures,
-            coalesce(sum(departures_performed) FILTER (WHERE NOT is_passenger), 0)::float8
-              AS cargo_departures
-     FROM (SELECT *, ${IS_PASSENGER_FLIGHT} AS is_passenger
-           FROM aviation.segment_month
-           WHERE month BETWEEN $1::date AND $2::date AND origin = ANY($3::text[])) s
-     GROUP BY origin`,
-    [...toDates(period), codes],
-  );
-  return new Map(rows.map(({ iata, ...totals }) => [iata, totals]));
-}
-
-async function delayTotals(
-  db: Db,
-  period: Period,
-  codes: readonly string[],
-): Promise<Map<string, Delays>> {
-  const rows = await queryRows<Delays & { iata: string }>(
-    db,
-    `SELECT iata, count(*)::int AS months,
-            sum(arrivals)::float8 AS arrivals,
-            sum(arrivals_late_15)::float8 AS late,
-            sum(late_nas)::float8 AS late_air_traffic
-     FROM aviation.delay_month
-     WHERE month BETWEEN $1::date AND $2::date AND iata = ANY($3::text[])
-     GROUP BY iata`,
-    [...toDates(period), codes],
-  );
-  return new Map(rows.map(({ iata, ...totals }) => [iata, totals]));
-}
-
 /** Growth per year against the same months 3 and 5 years earlier. Adds to `warnings`. */
 async function growthRates(
   db: Db,
@@ -244,7 +192,7 @@ async function growthRates(
       warnings.push(
         `${years}-year growth is unknown, because ${base.from} to ${base.to} is not fully loaded.`,
       );
-    } else if (base.from <= COVID.to && base.to >= COVID.from) {
+    } else if (overlapsCovid(base)) {
       warnings.push(
         `${years}-year growth starts from ${base.from} to ${base.to}, when COVID had reduced traffic, so it overstates normal growth.`,
       );
@@ -257,7 +205,7 @@ async function growthRates(
         warnings.push(`${code} had no passengers ${years} years earlier, so its growth is unknown.`);
       }
       growth.get(code)![`growth_${years}y_pct`] =
-        start > 0 ? toPercent((end / start) ** (1 / years) - 1) : null;
+        toPercent(yearlyGrowth(start, end, years));
     }
   }
   return growth;
