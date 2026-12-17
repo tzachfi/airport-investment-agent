@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The goal is a chat agent that helps investment analysts find US airports where renovation would be most profitable. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the spec. Read it before changing code, and follow its status labels: build **Decided** items as written, keep **Proposed** items easy to change, and ask the user before building anything **Open** (section 10).
 
-Only the infrastructure exists: the agent loop, SSE server, tool registry, saved chats on the server, a basic chat UI, the database and the ingest script. No tools are registered yet, and the UI does not use saved chats. Scoring, airport tools and the rest of the UI still have to be built, in the order given in section 9.
+Only the infrastructure exists: the agent loop, SSE server, tool registry, saved chats, the chat UI, the database and the ingest script. No tools are registered yet. Scoring and airport tools still have to be built, in the order given in section 9.
 
 The stack is decided: TypeScript throughout, Express and the `openai` SDK for the backend, Next.js for the UI.
 
@@ -48,7 +48,9 @@ Paths in this section are relative to `apps/server` unless they start with `apps
 - **Chats:** `src/db/chat-store.ts` holds the SQL. `src/agent/history.ts` defines the saved format, limits what the model sees, and rebuilds events for `GET /api/sessions/:id`. Only completed runs save more than the question, and questions without an answer are not sent to the model again. Each message has the `turn` of its question, so runs may overlap. `final_answer` is sent after the save. Assistant messages are saved exactly as the provider returned them, because Gemini needs its `extra_content` back; never send them to the UI.
 - **Database:** `db/migrations/*.sql` holds the schema. Add a new numbered file for each change, because applied files are never run again. `src/db/migrate.ts` runs each file in one transaction. `createPool` (`src/db/client.ts`) returns dates as `YYYY-MM-DD` strings and `bigint`/`numeric` as numbers.
 - **Ingest:** `src/ingest/run.ts` goes through the sources in order: T-100, on-time, FAA forecast. T-100 must be first because it provides the airports. `releases.ts` decides which files are needed, and `t100.ts`, `on-time.ts` and `taf.ts` each parse and load one format. `check.ts` compares the loaded T-100 totals with the BTS API and only warns. Everything takes one connection (`Db`), so tests can pass PGlite.
-- **UI:** `apps/web/components/chat.tsx` calls `streamAgent` (`apps/web/lib/agent-stream.ts`), which posts to the route handler `apps/web/app/api/agent/stream/route.ts`. That forwards to the server and passes the SSE stream through. Disconnects propagate, so Stop aborts the agent run.
+- **UI:** `apps/web/components/chat.tsx` holds the state: the open chat (its ID is in the URL as `?chat=`), its turns and the saved chat list. It calls `streamAgent` (`apps/web/lib/agent-stream.ts`) and `apps/web/lib/sessions.ts`. The route handlers in `apps/web/app/api` pass requests and the SSE stream through with `forwardToAgent` (`apps/web/lib/agent-proxy.ts`). Disconnects propagate, so Stop aborts the agent run.
+- **Progress card:** `toSteps` (`apps/web/lib/steps.ts`) turns a turn's events into the rows shown by `progress.tsx`. A new tool needs no UI change.
+- **Look:** plain CSS in `apps/web/app/globals.css`. The colors and sizes come from the Stitch project `4093890036179068538`. Its comments are only visible in a browser, not through the Stitch MCP. Fonts are downloaded by `next/font` at build time, so a build needs network access.
 - **Shared types:** the UI imports `AgentEvent` through the `@server/*` path alias. Use `import type` only, so server code never reaches the browser bundle.
 - **Database tests:** `schema`, `ingest`, `history` and `chat` in `src/evals` run the real migrations in PGlite, which is PostgreSQL inside the Node process.
 - **API tests:** `src/evals/chat.eval.ts` sends HTTP requests to `createApp` with a scripted model.
@@ -57,7 +59,7 @@ Paths in this section are relative to `apps/server` unless they start with `apps
 ## Gaps between the code and the spec
 
 - `ToolResult` is `{ ok, data | error }`. The spec's proposed result shape has `status`, `sources`, `assumptions` and `warnings`, and treats `period_not_available` as a status, not an error.
-- The server supports follow-ups and saved chats, but the UI does not send `sessionId`, so each message starts a new chat. It also keeps chats in memory only, so a reload clears them. Remove the note in `chat.tsx` when the UI uses sessions. The web app also needs route handlers for the two `GET /api/sessions` endpoints.
+- Answers are shown as markdown only. The KPI cards, chart and sources box in the mockup wait for real tool results. Follow-up suggestions are GitHub issue #4.
 - SSE carries whole steps, and `final_answer` arrives in one piece. Model output is not streamed token by token.
 
 ## Constraints

@@ -1,31 +1,86 @@
-import Markdown from 'react-markdown';
+import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AgentEvent } from '@server/agent/types';
+import { toSteps } from '@/lib/steps';
+import { Icon } from './icon';
+import { Dots, LiveProgress, ProgressSummary } from './progress';
 
 export interface Turn {
   id: number;
   question: string;
   events: AgentEvent[];
   status: 'running' | 'done' | 'stopped';
+  /** When the question was sent and when each event arrived. Missing for saved turns. */
+  timing?: { startedAt: number; times: number[] };
   /** Set when the request itself failed, rather than the agent reporting an error. */
   failure?: string;
 }
 
+/** The server may still send an error after the answer, so it is not always the last event. */
+export function findAnswer(turn: Turn): string | undefined {
+  return turn.events.find((event) => event.type === 'final_answer')?.content;
+}
+
+const markdownComponents: Components = {
+  // The wrapper scrolls, so a wide table does not widen the page.
+  table: ({ children }) => (
+    <div className="table">
+      <table>{children}</table>
+    </div>
+  ),
+};
+
 export function TurnView({ turn }: { turn: Turn }) {
-  const last = turn.events.at(-1);
+  const { events, timing, status } = turn;
+  const answer = findAnswer(turn);
+  const last = events.at(-1);
   const error = turn.failure ?? (last?.type === 'error' ? last.message : undefined);
+  const working = status === 'running' && answer === undefined && !error;
+  const steps = toSteps(events, { times: timing?.times, running: working });
+  const runningTool = steps.find((step) => step.kind === 'tool' && step.status === 'running');
+  // Nothing arrives when a run is stopped, so the last event time would be too early.
+  const endedAt = status === 'stopped' ? undefined : timing?.times.at(-1);
 
   return (
     <article className="turn">
       <p className="question">{turn.question}</p>
-      <div className="reply" aria-live="polite">
-        {turn.events.map((event, index) => (
-          <EventView key={index} event={event} events={turn.events} />
-        ))}
-        {turn.status === 'running' && last?.type !== 'final_answer' && (
-          <p className="status">Working…</p>
+      <div className="reply">
+        <header className="agent">
+          <span className="agent-mark">
+            <Icon name="chart" size={14} />
+          </span>
+          Runway Capital Agent
+          {working && <Dots />}
+          {working && <span className="badge mono">Step {steps.length + (runningTool ? 0 : 1)}</span>}
+        </header>
+
+        {/* Screen readers get the current step only, not the ticking clock in the card. */}
+        <p className="sr-only" role="status">
+          {working && (runningTool?.kind === 'tool' ? runningTool.title : 'Thinking')}
+        </p>
+
+        {working && timing ? (
+          <LiveProgress steps={steps} startedAt={timing.startedAt} />
+        ) : (
+          <ProgressSummary
+            steps={steps}
+            durationMs={timing && endedAt !== undefined ? endedAt - timing.startedAt : undefined}
+          />
         )}
-        {turn.status === 'stopped' && <p className="status">Stopped.</p>}
+
+        <div aria-live="polite">
+          {answer !== undefined && (
+            <div className="answer">
+              <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                {answer}
+              </Markdown>
+            </div>
+          )}
+          {status === 'stopped' && <p className="note">Stopped.</p>}
+          {status === 'done' && events.length === 0 && !error && (
+            <p className="note">No answer was saved for this question. The run failed or was stopped.</p>
+          )}
+        </div>
         {error && (
           <p className="error" role="alert">
             {error}
@@ -34,36 +89,4 @@ export function TurnView({ turn }: { turn: Turn }) {
       </div>
     </article>
   );
-}
-
-function EventView({ event, events }: { event: AgentEvent; events: AgentEvent[] }) {
-  switch (event.type) {
-    case 'thought':
-      return <p className="thought">{event.content}</p>;
-    case 'tool_call': {
-      const reply = events.find(
-        (other) => other.type === 'tool_result' && other.toolCallId === event.toolCallId,
-      );
-      const result = reply?.type === 'tool_result' ? reply.result : undefined;
-      return (
-        <details className="tool">
-          <summary>
-            <code>{event.tool}</code> {result && (result.ok ? 'done' : 'returned an error')}
-          </summary>
-          <pre>{JSON.stringify({ arguments: event.args, result }, null, 2)}</pre>
-        </details>
-      );
-    }
-    case 'final_answer':
-      return (
-        <div className="answer">
-          <Markdown remarkPlugins={[remarkGfm]}>{event.content}</Markdown>
-        </div>
-      );
-    // Results are shown with their call, and errors by TurnView. The session event is not shown.
-    case 'session':
-    case 'tool_result':
-    case 'error':
-      return null;
-  }
 }

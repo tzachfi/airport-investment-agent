@@ -260,7 +260,7 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 4. Build scoring, with unit tests.
 5. Build the typed tools.
 6. Build chat persistence (done on the server).
-7. Finish the chat UI: send `sessionId`, and list and reopen chats (the basic version with SSE is done).
+7. Finish the chat UI: follow-ups, and list and reopen chats (done; cards and charts for results wait for the tools).
 8. Write the design document.
 
 ### Acceptance checks
