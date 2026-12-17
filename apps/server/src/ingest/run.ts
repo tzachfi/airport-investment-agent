@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { checkT100 } from './check.js';
+import { loadConstraints } from './constraints.js';
 import { type Db, queryRows, recordRun, type Source } from './db.js';
 import { download, listLocal, listRemote, modifiedAt, zipLines } from './files.js';
 import { loadOnTime, parseOnTime } from './on-time.js';
@@ -31,6 +32,8 @@ export interface IngestOptions {
   dir: string;
   /** Use only the files in `dir`. */
   offline: boolean;
+  /** What limits each airport, researched by hand. */
+  constraintsFile: string;
 }
 
 /** Loads every source that has something new. Returns the problems; empty means success. */
@@ -51,6 +54,7 @@ export async function ingest(options: IngestOptions): Promise<string[]> {
     if (!options.offline) await job.check();
     await job.source('On-time', () => job.onTime());
     await job.source('FAA forecast', () => job.taf());
+    await job.source('Capacity limits', () => job.constraints());
     return job.problems;
   } finally {
     await db.query('SELECT pg_advisory_unlock($1)', [LOCK_ID]).catch(() => {});
@@ -153,6 +157,11 @@ class Ingest {
       urls: files.urls,
       load: async (runId, [file]) => loadTaf(this.options.db, runId, await readTaf(file!)),
     });
+  }
+
+  async constraints(): Promise<void> {
+    const count = await loadConstraints(this.options.db, this.options.constraintsFile);
+    console.log(`  ${count} airports`);
   }
 
   /** Release files on the given pages and in the local folder. */

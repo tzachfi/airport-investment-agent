@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { queryRows, type Db } from '../../ingest/db.js';
+import type { Db } from '../../ingest/db.js';
 import {
   byComponent,
   byScore,
@@ -9,6 +9,7 @@ import {
   type Component,
 } from '../../scoring/score.js';
 import type { AgentTool } from '../types.js';
+import { knownLimits } from './constraints.js';
 import { ratio, toPercent } from './figures.js';
 import { delayTotals, overlapsCovid, trafficTotals, yearlyGrowth } from './metrics.js';
 import { PEER_MINIMUM_PASSENGERS, peerCodes, percentile } from './peers.js';
@@ -52,13 +53,6 @@ const input = z
   .strict();
 
 type Input = z.infer<typeof input>;
-
-interface KnownLimit {
-  binding_limit: string;
-  note: string;
-  source_url: string;
-  reviewed_at: string;
-}
 
 export function rankAirportsTool(db: Db): AgentTool<Input> {
   return {
@@ -203,15 +197,4 @@ export function rankAirportsTool(db: Db): AgentTool<Input> {
       };
     },
   };
-}
-
-/** What limits an airport, where it has been researched. It explains a result and never changes the score. */
-async function knownLimits(db: Db, codes: readonly string[]): Promise<Map<string, KnownLimit>> {
-  const rows = await queryRows<KnownLimit & { iata: string }>(
-    db,
-    `SELECT iata, binding_limit, note, source_url, to_char(reviewed_at, 'YYYY-MM-DD') AS reviewed_at
-     FROM aviation.capacity_constraint WHERE iata = ANY($1::text[])`,
-    [codes],
-  );
-  return new Map(rows.map(({ iata, ...limit }) => [iata, limit]));
 }

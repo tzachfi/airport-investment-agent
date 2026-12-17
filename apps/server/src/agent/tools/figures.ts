@@ -15,6 +15,11 @@ export function toPercent(share: number | null): number | null {
   return share === null ? null : round1(share * 100);
 }
 
+/** For estimates, so that they do not look more exact than they are. */
+export function roundEstimate(value: number): number {
+  return Number(value.toPrecision(2));
+}
+
 export function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }

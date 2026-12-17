@@ -2,7 +2,7 @@
 
 A chat agent that helps investment analysts find US airports where renovation would be most profitable. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
-**Status:** in progress. The agent can list the airports in a region, state or metro area, rank airports as candidates for expansion, compare airports on congestion, traffic and growth, show the long-haul share of an airport's flights, and check its current FAA delays. Unmet demand is not built yet.
+**Status:** in progress. The agent can list the airports in a region, state or metro area, rank airports as candidates for expansion, compare airports on congestion, traffic and growth, show the long-haul share of an airport's flights, estimate its unmet demand, and check its current FAA delays.
 
 ## Layout
 
@@ -27,13 +27,15 @@ npm run dev
 
 Then open http://localhost:3001.
 
-Chats are saved in the database and can be reopened from the sidebar. The agent does not use the airport data yet. To load it:
+Chats are saved in the database and can be reopened from the sidebar. The agent's answers need the airport data. To load it:
 
 ```bash
 npm run ingest
 ```
 
 `ingest` downloads public BTS and FAA files to `data/raw/`, about 600 MB the first time. After that it only loads what is new, so it can run as a cron job. It exits with a non-zero code if any file could not be checked, downloaded or loaded; the previous data is kept. It also compares passenger totals with the BTS open data API and logs a warning if they differ. To load files without using the network, put them in `data/raw/` and run `npm run ingest -- --offline`.
+
+What limits each airport (terminal, runway or regulation) is researched by hand in `apps/server/db/capacity-constraints.json`, with a source for each. `ingest` loads that file too.
 
 These go in `.env` at the repository root:
 

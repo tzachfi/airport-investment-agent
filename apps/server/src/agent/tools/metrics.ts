@@ -20,6 +20,16 @@ export interface Delays {
   late: number;
   /** Null if no cause was recorded. */
   late_air_traffic: number | null;
+  late_airline: number | null;
+  late_weather: number | null;
+  late_security: number | null;
+  late_previous_flight: number | null;
+  /** Months with departure data. Months loaded before it was added have none. */
+  departure_months: number;
+  departures: number | null;
+  departures_late: number | null;
+  /** Early departures count as 0. */
+  departure_delay_minutes: number | null;
 }
 
 export async function trafficTotals(
@@ -55,7 +65,15 @@ export async function delayTotals(
     `SELECT iata, count(*)::int AS months,
             sum(arrivals)::float8 AS arrivals,
             sum(arrivals_late_15)::float8 AS late,
-            sum(late_nas)::float8 AS late_air_traffic
+            sum(late_nas)::float8 AS late_air_traffic,
+            sum(late_carrier)::float8 AS late_airline,
+            sum(late_weather)::float8 AS late_weather,
+            sum(late_security)::float8 AS late_security,
+            sum(late_aircraft)::float8 AS late_previous_flight,
+            count(departures)::int AS departure_months,
+            sum(departures)::float8 AS departures,
+            sum(departures_late_15)::float8 AS departures_late,
+            sum(departure_delay_minutes)::float8 AS departure_delay_minutes
      FROM aviation.delay_month
      WHERE month BETWEEN $1::date AND $2::date AND iata = ANY($3::text[])
      GROUP BY iata`,
