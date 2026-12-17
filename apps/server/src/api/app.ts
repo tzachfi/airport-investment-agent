@@ -3,6 +3,7 @@ import type OpenAI from 'openai';
 import { z } from 'zod';
 import { selectHistory, toModelMessages, toTurns, type SavedMessage } from '../agent/history.js';
 import { runAgentLoop } from '../agent/loop.js';
+import { suggestQuestions } from '../agent/suggestions.js';
 import type { AgentEvent, AgentTool } from '../agent/types.js';
 import {
   appendAnswer,
@@ -12,6 +13,7 @@ import {
   getSession,
   listSessions,
   loadMessages,
+  saveSuggestions,
   type ChatDb,
 } from '../db/chat-store.js';
 
@@ -117,8 +119,21 @@ export function createApp({ client, model, provider, db, tools }: AppOptions): E
       if (!res.writableEnded && !res.destroyed) res.write(': ping\n\n');
     }, HEARTBEAT_MS);
 
+    /** Suggestions are optional, so a failure is only logged. */
+    const suggest = async (id: string, turn: number, questions: string[], answer: string) => {
+      try {
+        const { signal } = abort;
+        const suggestions = await suggestQuestions({ client, model, tools, questions, answer, signal });
+        if (suggestions.length === 0) return;
+        send({ type: 'suggestions', questions: suggestions });
+        await saveSuggestions(db, id, turn, suggestions);
+      } catch (error) {
+        if (!abort.signal.aborted) console.error('Suggesting questions failed', error);
+      }
+    };
+
     // Held back until the answer is saved, so an immediate follow-up has it in its history.
-    let finalAnswer: AgentEvent | undefined;
+    let finalAnswer: Extract<AgentEvent, { type: 'final_answer' }> | undefined;
 
     try {
       send({ type: 'session', sessionId: session.id, title: session.title ?? '' });
@@ -159,6 +174,9 @@ export function createApp({ client, model, provider, db, tools }: AppOptions): E
             code: 'STORAGE_ERROR',
             message: 'This answer could not be saved. It will be missing when you reopen the chat.',
           });
+        } else if (finalAnswer) {
+          const earlier = saved.flatMap((item) => (item.role === 'user' ? [item.content.text] : []));
+          await suggest(session.id, turn, [...earlier, message], finalAnswer.content);
         }
       }
     } catch (error) {

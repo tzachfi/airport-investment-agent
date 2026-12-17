@@ -30,7 +30,13 @@ const markdownComponents: Components = {
   ),
 };
 
-export function TurnView({ turn }: { turn: Turn }) {
+interface TurnViewProps {
+  turn: Turn;
+  /** Called with a suggested question. Without it, suggestions are not shown. */
+  onSuggestion?: (question: string) => void;
+}
+
+export function TurnView({ turn, onSuggestion }: TurnViewProps) {
   const { events, timing, status } = turn;
   const answer = findAnswer(turn);
   const last = events.at(-1);
@@ -38,8 +44,11 @@ export function TurnView({ turn }: { turn: Turn }) {
   const working = status === 'running' && answer === undefined && !error;
   const steps = toSteps(events, { times: timing?.times, running: working });
   const runningTool = steps.find((step) => step.kind === 'tool' && step.status === 'running');
-  // Nothing arrives when a run is stopped, so the last event time would be too early.
-  const endedAt = status === 'stopped' ? undefined : timing?.times.at(-1);
+  const suggestions = events.find((event) => event.type === 'suggestions')?.questions;
+  // Suggestions can arrive later, so a run ends at its answer. Nothing arrives when a run is
+  // stopped, so the last event time would be too early.
+  const answerIndex = events.findIndex((event) => event.type === 'final_answer');
+  const endedAt = status === 'stopped' ? undefined : timing?.times.at(answerIndex);
 
   return (
     <article className="turn">
@@ -85,6 +94,20 @@ export function TurnView({ turn }: { turn: Turn }) {
           <p className="error" role="alert">
             {error}
           </p>
+        )}
+        {onSuggestion && status === 'done' && suggestions && (
+          <div className="suggestions" role="group" aria-label="Follow-up questions">
+            {suggestions.map((question) => (
+              <button
+                key={question}
+                type="button"
+                className="pill"
+                onClick={() => onSuggestion(question)}
+              >
+                {question}
+              </button>
+            ))}
+          </div>
         )}
       </div>
     </article>

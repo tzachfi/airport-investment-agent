@@ -61,4 +61,6 @@ export type AgentEvent =
   | { type: 'tool_call'; step: number; toolCallId: string; tool: string; args: unknown }
   | { type: 'tool_result'; step: number; toolCallId: string; tool: string; result: ToolResult }
   | { type: 'final_answer'; step: number; content: string; usage?: TokenUsage }
+  /** Questions the user could ask next. Sent after the answer, or not at all. */
+  | { type: 'suggestions'; questions: string[] }
   | { type: 'error'; code: AgentErrorCode; message: string; usage?: TokenUsage };

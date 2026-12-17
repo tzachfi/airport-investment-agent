@@ -52,16 +52,17 @@ Paths in this section are relative to `apps/server` unless they start with `apps
 - **Database:** `db/migrations/*.sql` holds the schema. Add a new numbered file for each change, because applied files are never run again. `src/db/migrate.ts` runs each file in one transaction. `createPool` (`src/db/client.ts`) returns dates as `YYYY-MM-DD` strings and `bigint`/`numeric` as numbers.
 - **Ingest:** `src/ingest/run.ts` goes through the sources in order: T-100, on-time, FAA forecast, capacity limits. T-100 must be first because it provides the airports. `releases.ts` decides which files are needed, and `t100.ts`, `on-time.ts` and `taf.ts` each parse and load one format. `check.ts` compares the loaded T-100 totals with the BTS API and only warns. Everything takes one connection (`Db`), so tests can pass PGlite.
 - **UI:** `apps/web/components/chat.tsx` holds the state: the open chat (its ID is in the URL as `?chat=`), its turns and the saved chat list. It calls `streamAgent` (`apps/web/lib/agent-stream.ts`) and `apps/web/lib/sessions.ts`. The route handlers in `apps/web/app/api` pass requests and the SSE stream through with `forwardToAgent` (`apps/web/lib/agent-proxy.ts`). Disconnects propagate, so Stop aborts the agent run.
+- **Suggested questions:** `src/agent/suggestions.ts` makes a second model call after `final_answer` and parses its plain-text reply. A failure is only logged. In the UI a turn is done when its answer arrives, not when the stream ends, so never make the composer wait for `suggestions`.
 - **Progress card:** `toSteps` (`apps/web/lib/steps.ts`) turns a turn's events into the rows shown by `progress.tsx`. A new tool needs no UI change.
 - **Look:** plain CSS in `apps/web/app/globals.css`. The colors and sizes come from the Stitch project `4093890036179068538`. Its comments are only visible in a browser, not through the Stitch MCP. Fonts are downloaded by `next/font` at build time, so a build needs network access.
 - **Shared types:** the UI imports `AgentEvent` through the `@server/*` path alias. Use `import type` only, so server code never reaches the browser bundle.
 - **Database tests:** `schema`, `ingest`, `history`, `chat`, `find-airports`, `compare-airports`, `get-route-mix`, `get-live-status`, `rank-airports` and `estimate-unmet-demand` in `src/evals` run the real migrations in PGlite, which is PostgreSQL inside the Node process.
-- **API tests:** `src/evals/chat.eval.ts` sends HTTP requests to `createApp` with a scripted model.
+- **API tests:** `src/evals/chat.eval.ts` sends HTTP requests to `createApp` with a scripted model. Calls for suggestions have no tools, and go to a separate mock.
 - **Agent tests:** `runScripted` in `src/evals/agent.eval.ts` replays scripted model turns through the real loop, with a stand-in `echo_code` tool. Use it for loop and tool behavior. It does not test how a real model picks tools.
 
 ## Gaps between the code and the spec
 
-- Answers are shown as markdown only. The KPI cards, chart and sources box in the mockup wait for real tool results. Follow-up suggestions are GitHub issue #4.
+- Answers are shown as markdown only. The KPI cards, chart and sources box in the mockup wait for real tool results.
 - SSE carries whole steps, and `final_answer` arrives in one piece. Model output is not streamed token by token.
 
 ## Constraints
