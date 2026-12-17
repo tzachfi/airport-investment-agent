@@ -72,7 +72,7 @@ flowchart LR
 |---|---|---|
 | `find_airports(region \| states \| metro)` (built) | Which airports are in New England? | `airport`, `segment_month` |
 | `rank_airports(codes, weights?)` | Which are strong candidates for terminal expansion? | `airport_year_metrics`, `capacity_constraint` |
-| `compare_airports(codes, metric)` | How does congestion compare between LA and Santa Ana? | `airport_year_metrics` |
+| `compare_airports(codes, metrics, from?, to?)` (built) | How does congestion compare between LA and Santa Ana? | `segment_month`, `delay_month` |
 | `get_route_mix(code, long_haul_miles)` | What percentage of Anchorage flights are long haul? | `segment_month` |
 | `estimate_unmet_demand(code)` | What is the unmet demand at SFO, and why? | `airport_year_metrics`, `demand_year`, `capacity_constraint` |
 | `get_live_status(code)` | Is SFO delayed right now? | FAA live status API |
@@ -90,6 +90,15 @@ flowchart LR
 - Returns US airports with at least 10,000 departing passengers in the latest 12 months of T-100 data, largest first, and the number left out. At most 100 are listed, with a warning if there are more.
 - This cutoff only removes airstrips. The minimum for ranking is a separate, open question.
 
+**`compare_airports`** (Decided)
+- Takes 2 to 10 codes and one or more of `congestion`, `traffic` and `growth`. Code returns the highest, the lowest and the difference for each figure.
+- Congestion is three separate signals, with no combined score: late share, late share caused by the air traffic system (BTS "NAS"), and load factor. Each has a percentile among US airports with at least 1,000,000 departing passengers in the latest 12 months. That number only defines the reference group, not the minimum for ranking.
+- Growth is annualized against the same months 3 and 5 years earlier, with a warning if those months fall in COVID (March 2020 to December 2021). `airport_year_metrics` is not used, because it only has calendar years.
+
+**Periods** (Decided)
+- The historical tools take optional `from` and `to` months. The default is the latest 12 months that all needed sources cover.
+- Coverage is checked against the loaded months, and ends at the first gap. A requested period that is not fully covered returns `period_not_available` and no figures.
+
 **`get_live_status`**
 - Description for the LLM: "Current delays, ground stops and closures at an airport. Use only for questions about conditions right now. Do not use for rankings, investment scoring or typical congestion."
 - Cache for a few minutes and use a short timeout.
@@ -97,7 +106,6 @@ flowchart LR
 - If the FAA is unreachable, return `status: "unavailable"`.
 
 **Proposed changes, not on the whiteboard yet**
-- Add an optional `period` to the four historical tools (`rank_airports`, `compare_airports`, `get_route_mix`, `estimate_unmet_demand`). Default: the latest 12 complete months.
 - Stretch goal: `get_recent_flights(code, from, to)` using OpenSky. This shows flight activity, not demand. OpenSky is licensed for non-commercial use.
 
 ### Result shape (Decided)
@@ -118,15 +126,18 @@ Every successful result has all of these fields:
 
 A failed call returns `{ "ok": false, "error": { "code", "message", "hint" } }`.
 
-When the requested period is not covered (Proposed, to be built with the first tool that takes a period):
+When the requested period is not covered, the call still succeeds, and `data` is:
 
 ```json
 {
   "status": "period_not_available",
-  "requested": { "from": "2026-12-08", "to": "2026-12-15" },
-  "data_through": "YYYY-MM",
+  "requested": { "from": "2026-12", "to": "2026-12" },
+  "available": { "from": "2025-01", "to": "2026-09" },
   "granularity": "month",
-  "alternatives": ["latest 12 months", "same month last year"]
+  "alternatives": [
+    { "label": "latest 12 months", "from": "2025-10", "to": "2026-09" },
+    { "label": "same months in the latest covered year", "from": "2025-12", "to": "2025-12" }
+  ]
 }
 ```
 
@@ -269,7 +280,7 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 2. Data sources and ingest (done).
 3. Answer all four sample questions with plain SQL before writing agent code.
 4. Build scoring, with unit tests.
-5. Build the typed tools (in progress: `find_airports` is done).
+5. Build the typed tools (in progress: `find_airports` and `compare_airports` are done).
 6. Build chat persistence (done on the server).
 7. Finish the chat UI: follow-ups, and list and reopen chats (done; cards and charts for results wait for the tools).
 8. Write the design document.
@@ -289,5 +300,5 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 2. Minimum passenger count for ranking. `find_airports` already leaves out airports below 10,000.
 3. Growth window for scoring: 3 or 5 years. A 5-year window ending in 2025 starts in 2020, so COVID inflates it.
 4. Method for estimating unmet demand.
-5. How "congestion" combines late share, load factor and other inputs.
+5. How the score combines late share, load factor and other congestion inputs. `compare_airports` shows them separately.
 6. Whether to adopt the items still marked Proposed.

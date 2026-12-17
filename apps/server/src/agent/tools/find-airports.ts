@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { queryRows, type Db } from '../../ingest/db.js';
 import type { AgentTool } from '../types.js';
+import { resolvePeriod, toDates } from './period.js';
 import { matchMetro, withPostalState, type PlacedAirport } from './places.js';
-import { latestT100Window } from './t100.js';
 
 export const MINIMUM_PASSENGERS = 10_000;
 export const MAX_AIRPORTS = 100;
@@ -59,17 +59,9 @@ export function findAirportsTool(db: Db): AgentTool<Input> {
       'Passenger counts show size only. The order is not a ranking of investment potential.',
     schema: input,
     async execute(args) {
-      const window = await latestT100Window(db);
-      if (!window) {
-        return {
-          ok: false,
-          error: {
-            code: 'TOOL_ERROR',
-            message: 'No airport traffic data has been loaded.',
-            hint: 'Do not retry. Tell the user the data is unavailable.',
-          },
-        };
-      }
+      const resolved = await resolvePeriod(db, ['bts_t100_segment']);
+      if (resolved.status !== 'ok') return resolved.result;
+      const { period, sources } = resolved;
 
       const { codes, viaOtherCity } = await findPlace(db, args);
       const rows = await queryRows<Airport>(
@@ -83,7 +75,7 @@ export function findAirportsTool(db: Db): AgentTool<Input> {
          WHERE a.iata = ANY($3::text[])
          GROUP BY a.iata
          ORDER BY passengers DESC, a.iata COLLATE "C"`,
-        [`${window.period.from}-01`, `${window.period.to}-01`, codes],
+        [...toDates(period), codes],
       );
       const matches = rows.map(withPostalState);
       if (matches.length === 0) {
@@ -102,7 +94,7 @@ export function findAirportsTool(db: Db): AgentTool<Input> {
       const eligible = matches.filter((airport) => airport.passengers >= MINIMUM_PASSENGERS);
       const airports = eligible.slice(0, MAX_AIRPORTS);
       const assumptions = [
-        `Passengers are departing passengers from ${window.period.from} to ${window.period.to}.`,
+        `Passengers are departing passengers from ${period.from} to ${period.to}.`,
       ];
       if (args.region && args.region !== 'US Territories') {
         assumptions.push(`${args.region} means the US Census division of that name.`);
@@ -116,14 +108,14 @@ export function findAirportsTool(db: Db): AgentTool<Input> {
       return {
         ok: true,
         data: {
-          period: window.period,
+          period,
           airports,
           minimum_passengers: MINIMUM_PASSENGERS,
           excluded_below_minimum: matches.length - eligible.length,
         },
-        sources: [window.source],
+        sources,
         assumptions,
-        warnings: findWarnings(args, matches, eligible),
+        warnings: [...resolved.warnings, ...findWarnings(args, matches, eligible)],
       };
     },
   };
