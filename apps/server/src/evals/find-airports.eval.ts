@@ -76,7 +76,11 @@ beforeAll(async () => {
     ) AS v (origin, month, passengers)
     UNION ALL
     SELECT iata, 'ZZV', '2025-01-01', 'AA', '612', 1, 'F', 1, 1, 100000, 20000, 500, 1
-    FROM aviation.airport WHERE state NOT IN ('MA', 'RI', 'CT', 'ME', 'OR', 'TX', 'OH')`);
+    FROM aviation.airport WHERE state NOT IN ('MA', 'RI', 'CT', 'ME', 'OR', 'TX', 'OH')
+    UNION ALL
+    -- Every month is loaded, as in the real data.
+    SELECT 'ZZV', 'BOS', month::date, 'AA', '612', 1, 'F', 1, 1, 10, 0, 500, 1
+    FROM generate_series('2024-06-01'::timestamp, '2025-07-01', interval '1 month') AS month`);
 }, 60_000);
 
 afterAll(async () => {
