@@ -71,7 +71,7 @@ flowchart LR
 | Tool | Example question | Reads from |
 |---|---|---|
 | `find_airports(region \| states \| metro)` (built) | Which airports are in New England? | `airport`, `segment_month` |
-| `rank_airports(codes, weights?)` | Which are strong candidates for terminal expansion? | `airport_year_metrics`, `capacity_constraint` |
+| `rank_airports(codes?, weights?, limit?)` (built) | Which are strong candidates for terminal expansion? | `segment_month`, `delay_month`, `capacity_constraint` |
 | `compare_airports(codes, metrics, from?, to?)` (built) | How does congestion compare between LA and Santa Ana? | `segment_month`, `delay_month` |
 | `get_route_mix(code, long_haul_miles?, from?, to?)` (built) | What percentage of Anchorage flights are long haul? | `segment_month` |
 | `estimate_unmet_demand(code)` | What is the unmet demand at SFO, and why? | `airport_year_metrics`, `demand_year`, `capacity_constraint` |
@@ -88,11 +88,17 @@ flowchart LR
 - `metro` finds the whole metro area, also when the city is not the main one: "Santa Ana" returns the Los Angeles airports and says so. Common spellings such as "Washington DC" and "Dallas-Fort Worth" work.
 - BTS files Guam, American Samoa and the Northern Marianas under "TT". The tool accepts and returns their postal codes instead.
 - Returns US airports with at least 10,000 departing passengers in the latest 12 months of T-100 data, largest first, and the number left out. At most 100 are listed, with a warning if there are more.
-- This cutoff only removes airstrips. The minimum for ranking is a separate, open question.
+- This cutoff only removes airstrips. The minimum for ranking is 1,000,000.
+
+**`rank_airports`** (Decided)
+- Ranks the given airports, or the whole country without `codes`, by the score in section 6. Returns at most 25, 10 by default.
+- Each airport has its rank in the list and nationally, its score, and the figure, percentile and points of each component.
+- Always uses the latest 12 months that all sources cover. There is no period input, because delay data starts only in 2025.
+- Shows what limits an airport if `capacity_constraint` has it, and warns if it has not been researched. This never changes the score.
 
 **`compare_airports`** (Decided)
 - Takes 2 to 10 codes and one or more of `congestion`, `traffic` and `growth`. Code returns the highest, the lowest and the difference for each figure.
-- Congestion is three separate signals, with no combined score: late share, late share caused by the air traffic system (BTS "NAS"), and load factor. Each has a percentile among US airports with at least 1,000,000 departing passengers in the latest 12 months. That number only defines the reference group, not the minimum for ranking.
+- Congestion is three separate signals, with no combined score: late share, late share caused by the air traffic system (BTS "NAS"), and load factor. Each has a percentile among US airports with at least 1,000,000 departing passengers in the latest 12 months. The same group and minimum are used for ranking.
 - Growth is annualized against the same months 3 and 5 years earlier, with a warning if those months fall in COVID (March 2020 to December 2021). `airport_year_metrics` is not used, because it only has calendar years.
 
 **`get_route_mix`** (Decided)
@@ -204,32 +210,28 @@ The schema is **Decided**. The SQL in `apps/server/db/migrations/` is the source
 | Load factor | sum of passengers / sum of seats; null when seats are 0 | Decided |
 | Late share | arrivals 15+ minutes late / arrivals | Decided |
 | Long-haul share | passenger departures of 3,000 miles or more / all passenger departures | Decided |
-| Growth | annualized passenger growth; both 3 and 5 years are stored | Window for scoring open |
+| Growth | annualized passenger growth; both 3 and 5 years are shown, and the score uses 3 | Decided |
 
 For long-haul share, exclude cargo flights by default, say so, and also report the figure including cargo when it differs by 5 points or more, as at Anchorage. A passenger flight has cabin type other than 2 **and** service class F or L, because some passenger aircraft fly all-cargo services.
 
-### Opportunity score (Proposed, weights are placeholders)
+### Investment score (Decided)
 
-Each component is normalized to 0–100.
+Each component is a national percentile from 0 to 100. The score is their weighted average. Code: `src/scoring/score.ts`.
 
-```
-score = 0.35 * capacity_pressure
-      + 0.30 * demand_growth
-      + 0.20 * delays
-      + 0.15 * revenue_potential
-```
+| Component | Default weight | Figure | Reason for the weight |
+|---|---|---|---|
+| `full_flights` | 35 | Load factor | The most direct sign that demand presses on supply |
+| `growth` | 30 | Passenger growth per year over 3 years | Shows that the pressure will last |
+| `delays` | 20 | Late share | A sign of strain, but airlines and weather also cause delays |
+| `volume` | 15 | Departing passengers | More passengers to earn from. The lowest, so the list is not just the biggest airports |
 
-| Component | Candidate input |
-|---|---|
-| Capacity pressure | Load factor |
-| Demand growth | Passenger growth |
-| Delays | Late share |
-| Revenue potential | Passenger volume or long-haul share |
-
-- Normalize against a fixed national peer set, not the airports in the query. Otherwise an airport's score changes with the question.
-- Rank only airports above a minimum passenger count, so tiny airports with volatile growth do not lead the list.
-- If an input is missing, return a warning. Never invent a value.
-- Return the component breakdown along with the total.
+- The weights are a judgment, not fitted to data. The user can change them in the chat, and code scales them to a total of 100.
+- Percentiles compare with a fixed national group: the US airports with at least 1,000,000 departing passengers in the latest 12 months. An airport's score never depends on which airports are in the question.
+- Only airports in that group are ranked, so tiny airports with volatile growth do not lead the list. Others are listed as excluded.
+- Growth uses 3 years, because a 5-year window starts at the bottom of COVID and mostly measures recovery. Boston grew 2.3% a year over 3 years, but 19.3% over 5.
+- The score uses the rounded percentiles that the user sees, so it can be checked by hand.
+- If a figure is missing, the airport is listed as not scored. A value is never invented.
+- Long-haul share is not used, because it mostly repeats volume.
 
 The score is a **proxy** for profitability. Real ROI would need construction costs, financing and airport fee data. Always state this.
 
@@ -288,8 +290,8 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 1. Database and schema (done).
 2. Data sources and ingest (done).
 3. Answer all four sample questions with plain SQL before writing agent code.
-4. Build scoring, with unit tests.
-5. Build the typed tools (in progress: `find_airports` and `compare_airports` are done).
+4. Build scoring, with unit tests (done).
+5. Build the typed tools (in progress: all but `estimate_unmet_demand` are done).
 6. Build chat persistence (done on the server).
 7. Finish the chat UI: follow-ups, and list and reopen chats (done; cards and charts for results wait for the tools).
 8. Write the design document.
@@ -305,9 +307,5 @@ TranStats has the same BTS data, but it dropped every connection when tried in D
 
 ## 10. Open questions: ask before building
 
-1. Final score weights and the reason for each.
-2. Minimum passenger count for ranking. `find_airports` already leaves out airports below 10,000.
-3. Growth window for scoring: 3 or 5 years. A 5-year window ending in 2025 starts in 2020, so COVID inflates it.
-4. Method for estimating unmet demand.
-5. How the score combines late share, load factor and other congestion inputs. `compare_airports` shows them separately.
-6. Whether to adopt the items still marked Proposed.
+1. Method for estimating unmet demand.
+2. Whether to adopt the items still marked Proposed.
